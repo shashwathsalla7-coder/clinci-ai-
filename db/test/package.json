@@ -1,0 +1,8 @@
+{
+  "name": "wa-db-tests",
+  "private": true,
+  "type": "module",
+  "description": "Offline tests for db/*.sql using PGlite (PostgreSQL 17 in WASM)",
+  "scripts": { "test": "node run-db-tests.mjs" },
+  "dependencies": { "@electric-sql/pglite": "0.3.14" }
+}

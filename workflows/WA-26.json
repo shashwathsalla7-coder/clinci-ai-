@@ -1,0 +1,364 @@
+{
+  "name": "WA-26 Doctor Running Late",
+  "nodes": [
+    {
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## WA-26 Doctor Running Late\nPOST /webhook/wa/staff/doctor-late with Authorization: Bearer <desk or staff token>.\nBody { doctor_key: ram | all, minutes: 30, mode: preview | apply }\n\npreview lists today's remaining patients. apply sends doctor_running_late (with a link to move the booking) to those with WhatsApp consent; nothing is cancelled. The same delay is never sent twice the same day.",
+        "width": 560,
+        "height": 240
+      },
+      "id": "cf128845-fb60-431c-ab5b-bdbc84def517",
+      "position": [
+        0,
+        -600
+      ]
+    },
+    {
+      "name": "Front Desk: Doctor Late",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "e1619dbd-6377-4837-a8b8-24164b40c241",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "wa/staff/doctor-late",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "e703e49d-06bd-459f-a307-072c76f8e619",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Extract Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const hook = $('Front Desk: Doctor Late').first().json;\nconst b = (hook.body && typeof hook.body === 'object' && !Array.isArray(hook.body)) ? hook.body : {};\nconst s = (v, n) => String(v ?? '').trim().slice(0, n);\nreturn [{ json: { source: 'desk', signature: (hook.headers || {})['authorization'] || '',\n  request: { doctor_key: s(b.doctor_key, 40), minutes: s(b.minutes, 3), mode: s(b.mode, 10) || 'preview', actor: s(b.actor, 80) || 'front desk' } } }];"
+      },
+      "notesInFlow": false,
+      "id": "c0c48b52-660b-47ed-a70a-79d9a28eb44b",
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "name": "Verify Desk Token",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_verify_signature($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ source: 'desk', signature: $json.signature }) ] }}"
+        }
+      },
+      "id": "04c6c96c-99d9-418e-a855-643657da336f",
+      "position": [
+        520,
+        0
+      ]
+    },
+    {
+      "name": "Token Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b77cd4e8-3a49-45d7-a348-928683f62836",
+              "leftValue": "={{ !!($json.result.valid === true) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1a709075-8566-49f5-aa60-4d8c31ba02e1",
+      "position": [
+        780,
+        0
+      ]
+    },
+    {
+      "name": "Reject (401)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ ({ ok: false, error: 'unauthorized' }) }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "30e0ed7f-fad4-46b4-a027-75ae9749e33c",
+      "position": [
+        1040,
+        200
+      ]
+    },
+    {
+      "name": "Request Body",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return [{ json: { ...$('Extract Request').first().json.request, clinic_id: $('Verify Desk Token').first().json.result.clinic_id } }];"
+      },
+      "notesInFlow": false,
+      "id": "a2966947-5431-4110-aa7d-6d86b61f265b",
+      "position": [
+        1040,
+        0
+      ]
+    },
+    {
+      "name": "Plan",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_doctor_late($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json) ] }}"
+        }
+      },
+      "id": "15d02942-96c0-445e-aeb9-7b0a845dc3cb",
+      "position": [
+        1300,
+        0
+      ]
+    },
+    {
+      "name": "Answer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// the front desk sees the list, not the message payloads\nconst r = { ...($('Plan').first().json.result || {}) };\nr.messages = (r.sends || []).length; delete r.sends;\nreturn [{ json: r }];"
+      },
+      "notesInFlow": false,
+      "id": "ccc016bf-f4de-4156-add9-54f16a590259",
+      "position": [
+        1560,
+        0
+      ]
+    },
+    {
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": "={{ $json.ok ? 200 : 400 }}"
+        }
+      },
+      "id": "adaaa4d0-b93e-4afc-ad63-66c967b2c6db",
+      "position": [
+        1820,
+        0
+      ]
+    },
+    {
+      "name": "Split Messages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return ($('Plan').first().json.result.sends || []).map((x) => ({ json: x }));"
+      },
+      "notesInFlow": false,
+      "id": "2752d432-9b49-4c23-abf1-822eb95373ff",
+      "position": [
+        2080,
+        0
+      ]
+    },
+    {
+      "name": "Send via Message Engine",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__WF_WA-02__"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "d9187129-1983-48d5-a627-949bf749a27b",
+      "position": [
+        2340,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Front Desk: Doctor Late": {
+      "main": [
+        [
+          {
+            "node": "Extract Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Request": {
+      "main": [
+        [
+          {
+            "node": "Verify Desk Token",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Desk Token": {
+      "main": [
+        [
+          {
+            "node": "Token Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Token Valid?": {
+      "main": [
+        [
+          {
+            "node": "Request Body",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject (401)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Request Body": {
+      "main": [
+        [
+          {
+            "node": "Plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan": {
+      "main": [
+        [
+          {
+            "node": "Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond": {
+      "main": [
+        [
+          {
+            "node": "Split Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Messages": {
+      "main": [
+        [
+          {
+            "node": "Send via Message Engine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": false,
+    "errorWorkflow": "__WF_WA-04__"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "clinicAutomationKey": "WA-26",
+    "folder": "01 - APPOINTMENT AUTOMATION"
+  }
+}

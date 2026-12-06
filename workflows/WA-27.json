@@ -1,0 +1,662 @@
+{
+  "name": "WA-27 Voice Calls (AI receptionist)",
+  "nodes": [
+    {
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## WA-27 Voice Calls\nPOST /webhook/wa/voice/call-ended = OmniDimension post-call webhook (one per call).\nWith the OmniDimension API key saved (tools/save-omnidim-key.mjs) the call is RE-READ from OmniDimension's API by its id, so a forged request cannot add fake calls (verified). Without a key the body is stored as not verified.\n\nEvery 30 min: wallet (minutes left) + the last 30 calls (fills gaps, e.g. while the laptop was off).\nSuccessful runs are not saved (transcripts, API key).",
+        "width": 600,
+        "height": 280
+      },
+      "id": "5a2b3564-fbb2-4d20-a2ae-054944a6aef0",
+      "position": [
+        0,
+        -600
+      ]
+    },
+    {
+      "name": "OmniDimension: Call Ended",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "e723596f-930c-4a11-ad38-aec9e7e1462f",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "wa/voice/call-ended",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "b46ff110-9ce0-4efb-a0b0-9811c899cf11",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Acknowledge (200)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ ({ received: true }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "753279b5-7010-4d0e-a8b3-85d87bebea5b",
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "name": "Call Id",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// OmniDimension post-call webhook. Only call_id + bot_id are trusted when an API key exists (the call is re-read from\n// OmniDimension's API); without a key the body is stored as \"not verified\".\nconst b = $('OmniDimension: Call Ended').first().json.body || {};\nreturn [{ json: { call_id: Number(b.call_id) || null, bot_id: Number(b.bot_id) || null, body: b } }];"
+      },
+      "notesInFlow": false,
+      "id": "f1ead2d2-e712-4cab-acfc-23010f3ebc24",
+      "position": [
+        520,
+        0
+      ]
+    },
+    {
+      "name": "Voice API",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_voice_api($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({}) ] }}"
+        }
+      },
+      "id": "6bc062bf-dba3-40ec-a3bf-a460743aa93f",
+      "position": [
+        780,
+        0
+      ]
+    },
+    {
+      "name": "API Key Saved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "92708f28-f0b1-4ab6-acd4-558c021e7c7f",
+              "leftValue": "={{ !!($json.result.has_key === true && !!$('Call Id').first().json.call_id) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "da2be09b-a8fd-4f3f-a5a0-2c934d1d960f",
+      "position": [
+        1040,
+        0
+      ]
+    },
+    {
+      "name": "Read Call from OmniDimension",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Voice API').first().json.result.base + '/calls/logs/' + $('Call Id').first().json.call_id }}",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $('Voice API').first().json.result.key }}"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 20000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "2d699175-ccdf-498d-aad5-d21a526cc19b",
+      "position": [
+        1300,
+        -200
+      ]
+    },
+    {
+      "name": "Verified Row",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const inp = $('Call Id').first().json;\nconst r = $input.first().json;\nconst row = (r.body && Array.isArray(r.body.call_log_data) && r.body.call_log_data[0]) || null;\nif (r.statusCode >= 200 && r.statusCode < 300 && row && Number(row.id) === inp.call_id) return [{ json: { ...row, bot_id: inp.bot_id, _verified: true } }];\nreturn [{ json: { ...inp.body, _verified: false } }];"
+      },
+      "notesInFlow": false,
+      "id": "619291b8-2e01-4f62-a1fd-4d9e0a472fef",
+      "position": [
+        1560,
+        -200
+      ]
+    },
+    {
+      "name": "Webhook Body (not verified)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return [{ json: { ...$('Call Id').first().json.body, _verified: false } }];"
+      },
+      "notesInFlow": false,
+      "id": "4a14f504-cbf8-424c-a7f5-b9caf61f6fcb",
+      "position": [
+        1300,
+        200
+      ]
+    },
+    {
+      "name": "Record Call",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_record_voice_call($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json) ] }}"
+        }
+      },
+      "id": "2086248a-d0e4-4d1a-a28c-03bed1e5b004",
+      "position": [
+        1820,
+        0
+      ]
+    },
+    {
+      "name": "Every 30 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      },
+      "id": "fc6c1e27-f976-4bcd-aea6-132ae50c6cf7",
+      "position": [
+        0,
+        600
+      ]
+    },
+    {
+      "name": "Start (manual / tests)",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "152a79fd-e47c-4f6d-a3e2-02383ae91843",
+      "position": [
+        0,
+        800
+      ]
+    },
+    {
+      "name": "Voice API (sync)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_voice_api($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({}) ] }}"
+        }
+      },
+      "id": "891c14a9-8f66-4c7f-ad61-c172f1d1d9dc",
+      "position": [
+        260,
+        600
+      ]
+    },
+    {
+      "name": "Key Saved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c149584a-9205-4539-a7b1-e9a0d537d593",
+              "leftValue": "={{ !!($json.result.has_key === true) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a2ff059c-84ed-430c-ad9e-542338d78039",
+      "position": [
+        520,
+        600
+      ]
+    },
+    {
+      "name": "No API key yet",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "parameters": {},
+      "id": "e5bc05bc-a0d7-480a-a4cd-fbb910034bf9",
+      "position": [
+        780,
+        800
+      ]
+    },
+    {
+      "name": "Read Wallet",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Voice API (sync)').first().json.result.base + '/account/balance' }}",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $('Voice API (sync)').first().json.result.key }}"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 20000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "dc76a5ad-1893-4702-a019-3c4dd2a345c5",
+      "position": [
+        780,
+        400
+      ]
+    },
+    {
+      "name": "Save Wallet",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_save_voice_balance($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json.body || {}) ] }}"
+        }
+      },
+      "id": "12660166-adf1-45c2-a207-c9e380d4ca75",
+      "position": [
+        1040,
+        400
+      ]
+    },
+    {
+      "name": "Read Last 30 Calls",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Voice API (sync)').first().json.result.base + '/calls/logs?pageno=1&pagesize=30&agentid=' + $('Voice API (sync)').first().json.result.agents[0] }}",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $('Voice API (sync)').first().json.result.key }}"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "a577744a-aef5-41c4-ac8e-ad1aad88da31",
+      "position": [
+        1300,
+        400
+      ]
+    },
+    {
+      "name": "One Item Per Call",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const api = $('Voice API (sync)').first().json.result;\nconst r = $input.first().json;\nconst rows = (r.body && Array.isArray(r.body.call_log_data)) ? r.body.call_log_data : [];\nreturn rows.map((x) => ({ json: { ...x, bot_id: Number(api.agents[0]), _verified: true } }));"
+      },
+      "notesInFlow": false,
+      "id": "128436da-e356-4eaa-ad0b-c60e5ad67653",
+      "position": [
+        1560,
+        400
+      ]
+    },
+    {
+      "name": "Record Synced Call",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_record_voice_call($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json) ] }}"
+        }
+      },
+      "id": "db5955e7-fb4c-4f0c-a6a3-7f19334afc8a",
+      "position": [
+        1820,
+        400
+      ]
+    }
+  ],
+  "connections": {
+    "OmniDimension: Call Ended": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge (200)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acknowledge (200)": {
+      "main": [
+        [
+          {
+            "node": "Call Id",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Id": {
+      "main": [
+        [
+          {
+            "node": "Voice API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Voice API": {
+      "main": [
+        [
+          {
+            "node": "API Key Saved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "API Key Saved?": {
+      "main": [
+        [
+          {
+            "node": "Read Call from OmniDimension",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Webhook Body (not verified)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Call from OmniDimension": {
+      "main": [
+        [
+          {
+            "node": "Verified Row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verified Row": {
+      "main": [
+        [
+          {
+            "node": "Record Call",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook Body (not verified)": {
+      "main": [
+        [
+          {
+            "node": "Record Call",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every 30 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Voice API (sync)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start (manual / tests)": {
+      "main": [
+        [
+          {
+            "node": "Voice API (sync)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Voice API (sync)": {
+      "main": [
+        [
+          {
+            "node": "Key Saved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Key Saved?": {
+      "main": [
+        [
+          {
+            "node": "Read Wallet",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No API key yet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Wallet": {
+      "main": [
+        [
+          {
+            "node": "Save Wallet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Wallet": {
+      "main": [
+        [
+          {
+            "node": "Read Last 30 Calls",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Last 30 Calls": {
+      "main": [
+        [
+          {
+            "node": "One Item Per Call",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One Item Per Call": {
+      "main": [
+        [
+          {
+            "node": "Record Synced Call",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": false,
+    "saveDataSuccessExecution": "none",
+    "errorWorkflow": "__WF_WA-04__"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "clinicAutomationKey": "WA-27",
+    "folder": "00 - CORE"
+  }
+}

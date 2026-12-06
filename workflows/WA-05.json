@@ -1,0 +1,706 @@
+{
+  "name": "WA-05 Inbound WhatsApp Handler",
+  "nodes": [
+    {
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## WA-05 Inbound messages\nKeyword rules only (no AI, no free-form answers):\n- **STOP / unsubscribe** → opt-out, pending jobs cancelled, fixed acknowledgement\n- **START** → opt-in\n- **YES / CONFIRM** → marks the next appointment confirmed\n- cancel / reschedule / human / unknown / media → **staff escalation** + alert, one \"team will reply\" message per 12h\n\nReplies are free text, so they are only sent inside the 24h customer-service window (checked in DB).",
+        "width": 520,
+        "height": 280
+      },
+      "id": "f0b553f5-5558-4357-adfb-88aa610e9fc2",
+      "position": [
+        0,
+        -400
+      ]
+    },
+    {
+      "name": "Start",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "b7676c16-d72b-4a4d-ab72-17acd39153a6",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Classify Messages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Deterministic keyword rules. No AI, no free-form replies.\n// \\p{M} keeps Devanagari vowel signs (e.g. the anusvara in \"बंद\").\nconst norm = (s) => String(s || '').toLowerCase().normalize('NFKC').replace(/[^\\p{L}\\p{M}\\p{N}\\s']/gu, ' ').replace(/\\s+/g, ' ').trim();\n// EMERGENCY (2026-11-24): words that may mean a medical emergency (English, Telugu, Hindi; English letters or script).\n// Checked before everything else: the patient is told at once to call 108 and staff are alerted immediately.\nconst EMERGENCY = /\\b(chest pain|heart attack|cardiac arrest|can ?not breathe|can'?t breathe|not breathing|breathing (problem|difficulty|trouble)|difficulty (in )?breathing|unconscious|fainted|fainting|collapsed|heavy bleeding|bleeding (a lot|heavily|badly|too much)|lot of blood|severe bleeding|stroke|paralysis|paralysed|seizure|fits|convulsion|overdose|poisoning|consumed poison|drank poison|suicide|kill myself|want to die|end my life|ambulance|gunde noppi|chest noppi|chathi noppi|upiri adatledu|upiri aadatledu|swasa ledu|spruha ledu|sprha ledu|spruha poyindi|chanipovali|chachipovali|seene me(in)? dard|saans nahi|saans nahin|saans lene me|behosh|khoon (bahut|ruk nahi)|marna chahta|marna chahti|aatmahatya|atmahatya|accident|road accident|head injury|hit (his|her|my) head|blood (is )?(coming|flowing|not stopping)|bleeding|not waking up|won'?t wake up|not responding|unresponsive|burns?|burnt|snake ?bite|pamu kaatu|paamu kaatu|kukka kaatu|dog bite|debba tagil\\w*|raktham (vastundi|vastondi|aagatledu|aagadam ledu)|blood vastundi|blood vastondi|lechatledu|lechadam ledu|palakatledu|spruhalo ledu|kaalipoyindi|kaalindi|durghatana|chot lagi|khoon (aa raha|nikal)|hosh nahi|uth nahi raha|uth nahi rahi|jal gaya|jal gayi|saanp ne kaata)\\b|ప్రమాదం|యాక్సిడెంట్|రక్తం వస్తోంది|రక్తం వస్తుంది|లేవట్లేదు|లేవడం లేదు|పలకట్లేదు|కాలిపోయింది|పాము కాటు|దుర్ఘటన|खून|होश नहीं|उठ नहीं|जल गया|जल गई|सांप ने काटा|एक्सीडेंट|గుండె నొప్పి|ఛాతీ నొప్పి|ఊపిరి ఆడటం లేదు|ఊపిరి ఆడట్లేదు|స్పృహ లేదు|స్పృహ కోల్పో|చనిపోవాలి|ఆత్మహత్య|सीने में दर्द|सांस नहीं|साँस नहीं|बेहोश|आत्महत्या|मरना चाहत/u;\nconst THUMBS = /^\\s*(👍|👍🏻|👍🏼|👍🏽|👍🏾|👍🏿|✅)\\s*$/u;\nconst OPT_OUT = ['stop', 'stop all', 'unsubscribe', 'opt out', 'optout', 'stop messages', 'stop whatsapp', 'no more messages',\n                 'band karo', 'band', 'रोकें', 'बंद', 'बंद करो'];\nconst OPT_IN  = ['start', 'subscribe', 'unstop', 'resume', 'opt in', 'optin'];\nconst CONFIRM = ['yes', 'y', 'confirm', 'confirmed', 'ok', 'okay', 'yes i will come', 'i will come', 'will come', 'coming',\n                 'haan', 'ha', 'haa', 'हाँ', 'हां'];\n// Reminder buttons send \"ACTION:<appointment_id>\" (e.g. CANCEL:123); older/plain payloads are just \"ACTION\".\nconst btn = (m) => {\n  const raw = String(m.button?.payload || m.interactive?.button_reply?.id || '').trim().toUpperCase();\n  const mm = raw.match(/^([A-Z_]+):(\\d{1,18})$/);\n  return mm ? { action: mm[1], appointment_id: mm[2] } : { action: raw, appointment_id: null };\n};\nconst classify = (m) => {\n  const payload = btn(m).action;\n  if (payload === 'CONFIRM') return 'confirm';\n  if (payload === 'CANCEL' || payload === 'CANCEL_REQUEST') return 'cancel_request';\n  if (payload === 'RESCHEDULE') return 'reschedule_request';\n  if (payload === 'STOP' || payload === 'OPT_OUT') return 'opt_out';\n  // Follow-up buttons: when the doctor wants the patient back (FU_WEEK, FU_MONTH, ..., FU_NONE).\n  if (/^FU_[A-Z_]+$/.test(payload)) return 'followup_choice';\n  // An emoji reaction to one of our messages, or a WhatsApp system notice, is not a question for staff.\n  if (['reaction', 'system', 'unsupported', 'ephemeral'].includes(m.type)) return 'ignored';\n  if (!['text', 'button', 'interactive'].includes(m.type)) return 'media';\n  const rawText = m.text?.body || m.button?.text || m.interactive?.button_reply?.title || m.interactive?.list_reply?.title || '';\n  if (THUMBS.test(rawText)) return 'confirm';\n  const t = norm(rawText);\n  if (!t) return 'unknown';\n  if (EMERGENCY.test(t) || EMERGENCY.test(rawText.toLowerCase())) return 'emergency';\n  // DPDP data requests (2026-11-24)\n  if (/^(please )?(delete|erase|remove) (all )?(my )?(data|details|information|info)( please)?$|^(naa|na|mera|meri) (data|details) (delete|teesey|hatao|hata do)/.test(t)) return 'data_erasure';\n  if (/^(my data|show my data|send my data|what data do you have( about me)?|(naa|na|mera) data)( please)?$/.test(t)) return 'data_access';\n  if (OPT_OUT.includes(t)) return 'opt_out';\n  if (OPT_IN.includes(t)) return 'opt_in';\n  if (CONFIRM.includes(t)) return 'confirm';\n  if (/\\bresched|change (the )?(time|date|slot)|another (time|day|slot)|postpone|prepone|move my appointment/.test(t)) return 'reschedule_request';\n  if (/\\bcancel|can ?not come|can't come|cannot attend|won't come|not coming/.test(t)) return 'cancel_request';\n  if (/\\b(human|agent|person|receptionist|staff|call me|talk to|speak to|help)\\b/.test(t)) return 'human';\n  return 'unknown';\n};\nconst input = $input.first().json;\nconst msgs = (input.messages || []).map((m) => ({\n  id: m.id, from: m.from, timestamp: m.timestamp, type: m.type, phone_number_id: m.phone_number_id || null,\n  text: (m.text?.body || m.button?.text || m.interactive?.button_reply?.title || '').slice(0, 2000) || null,\n  button_payload: m.button?.payload || m.interactive?.button_reply?.id || null,\n  button_appointment_id: btn(m).appointment_id,\n  classification: classify(m),\n}));\nreturn [{ json: { messages: msgs } }];"
+      },
+      "notesInFlow": false,
+      "id": "266a6eff-d45c-400d-a858-3dfd38da4ed3",
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "name": "Record Inbound & Apply",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_record_inbound($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json) ] }}"
+        }
+      },
+      "id": "5092cab8-d429-46bb-ab62-a34e363fb65d",
+      "position": [
+        520,
+        0
+      ]
+    },
+    {
+      "name": "Notify Staff (flush alerts)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__WF_WA-04__"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "id": "79751cf6-6754-4aa9-a4f8-8b272ef153e7",
+      "position": [
+        780,
+        0
+      ]
+    },
+    {
+      "name": "Replies To Send",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// One engine call per fixed acknowledgement. Free text only inside the 24h service window (checked in DB).\n// Each reply goes out from the SAME clinic's number the patient wrote to, in that clinic's environment.\nconst r = $('Record Inbound & Apply').first().json.result || {};\nconst out = [];\nfor (const x of (r.results || [])) {\n  if (x.duplicate || x.ignored || !x.reply_key || !x.reply_text || !x.clinic_id) continue;\n  out.push({ json: { clinic_id: x.clinic_id, patient_phone: x.from, message_kind: 'text', reply_key: x.reply_key, text_body: x.reply_text,\n                     message_type: 'service_reply', idempotency_key: 'reply:' + x.id, environment: x.environment || 'DRY_RUN',\n                     consent_status: true } });\n}\nreturn out;"
+      },
+      "notesInFlow": false,
+      "id": "6270519e-c785-4438-a8f2-189f2d0645d9",
+      "position": [
+        1040,
+        0
+      ]
+    },
+    {
+      "name": "Send Acknowledgement",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__WF_WA-02__"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "8db34e80-a4a4-4ec9-ae9a-622b07c3f869",
+      "position": [
+        1300,
+        0
+      ]
+    },
+    {
+      "name": "AI Turns",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Typed messages the AI receptionist answers (clinic has ai_receptionist.enabled): one WA-40 run per message.\nconst r = $('Record Inbound & Apply').first().json.result || {};\nreturn (r.results || []).filter((x) => !x.duplicate && x.action === 'ai_turn' && x.inbound_id)\n  .map((x) => ({ json: { inbound_id: x.inbound_id } }));"
+      },
+      "notesInFlow": false,
+      "id": "24d5993c-adca-409a-ae7a-aa7eb31d6718",
+      "position": [
+        780,
+        -400
+      ]
+    },
+    {
+      "name": "WA-40 AI Receptionist",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__WF_WA-40__"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "1786b414-8763-4404-a8f8-5eb3ccdad079",
+      "position": [
+        1040,
+        -400
+      ]
+    },
+    {
+      "name": "Emergency → Alert Staff Now",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// EMERGENCY words: start the staff alert (WA-23) right now, also at night (force), instead of waiting up to 10 minutes.\nconst r = $('Record Inbound & Apply').first().json.result || {};\nreturn (r.results || []).some((x) => !x.duplicate && x.action === 'emergency') ? [{ json: { force: true } }] : [];"
+      },
+      "notesInFlow": false,
+      "id": "986c5165-a875-496b-a765-1c78534ed61a",
+      "position": [
+        780,
+        -800
+      ]
+    },
+    {
+      "name": "WA-23 Staff Alert",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__WF_WA-23__"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "10d92bd2-c3ee-467d-a725-d3ba9a91c8e8",
+      "position": [
+        1040,
+        -800
+      ]
+    },
+    {
+      "name": "Cancel Actions",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Patients who tapped \"Cancel\" on a reminder (clinic setting cancel_mode = auto): one item per booking to cancel.\nconst r = $('Record Inbound & Apply').first().json.result || {};\nreturn (r.results || []).filter((x) => !x.duplicate && x.action === 'calcom_cancel' && x.appointment_id && x.clinic_id && x.inbound_id)\n  .map((x) => ({ json: { clinic_id: x.clinic_id, appointment_id: x.appointment_id, inbound_id: x.inbound_id } }));"
+      },
+      "notesInFlow": false,
+      "id": "aea91a5c-7292-44d7-aa1f-31bc174b2ab3",
+      "position": [
+        780,
+        400
+      ]
+    },
+    {
+      "name": "Cancel Target",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_inbound_cancel_target($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json) ] }}"
+        }
+      },
+      "id": "b846deab-3c3a-4412-a1bb-c72eabe865a1",
+      "position": [
+        1040,
+        400
+      ]
+    },
+    {
+      "name": "Can Cancel?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c204f116-2be1-425e-a7a0-a08090a6d3e8",
+              "leftValue": "={{ !!($json.result.ok === true) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "5f82029b-a2fb-4618-a2d4-e415d5e3eea5",
+      "position": [
+        1300,
+        400
+      ]
+    },
+    {
+      "name": "Cancel Booking in Cal.com",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://api.cal.com/v2/bookings/' + encodeURIComponent($json.result.booking_uid) + '/cancel' }}",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "cal-api-version",
+              "value": "2024-08-13"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            },
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $json.result.calcom_api_key }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ cancellationReason: \"Cancelled by the patient on WhatsApp\" }) }}",
+        "options": {
+          "timeout": 20000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "onError": "continueErrorOutput",
+      "id": "fb2ea769-a9dd-4ba2-ac58-f9cbdcc535d3",
+      "position": [
+        1560,
+        200
+      ]
+    },
+    {
+      "name": "Cancel Outcome",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Did Cal.com cancel the booking? (Its BOOKING_CANCELLED webhook then sends the cancellation message via WA-01.)\nconst t = $('Cancel Target').item.json.result || {};\nconst res = $json || {};\nlet ok = false, error = null;\nif (!t.ok) { error = t.error || 'TARGET_NOT_AVAILABLE'; }\nelse {\n  const sc = Number(res.statusCode);\n  const b = (typeof res.body === 'string') ? (() => { try { return JSON.parse(res.body); } catch { return {}; } })() : (res.body || {});\n  ok = sc >= 200 && sc < 300 && b.status === 'success';\n  if (!ok) error = 'CALCOM_CANCEL_FAILED ' + (Number.isFinite(sc) ? sc : 'no response');\n}\nreturn { json: { inbound_id: t.inbound_id, ok, error } };"
+      },
+      "notesInFlow": false,
+      "id": "8bb0c7ea-074b-42cd-a63b-325b10c80117",
+      "position": [
+        1820,
+        400
+      ]
+    },
+    {
+      "name": "Record Cancel Result",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_inbound_cancel_result($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json) ] }}"
+        }
+      },
+      "id": "774b6cbe-9f60-4bb4-a662-e96c6752a7dd",
+      "position": [
+        2080,
+        400
+      ]
+    },
+    {
+      "name": "Tell Patient It Failed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "93cf882c-9e20-400e-afa6-e26169c56357",
+              "leftValue": "={{ !!($json.result.send_reply === true) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "72b79d2b-950f-45e3-a201-b2ad2a3bd39e",
+      "position": [
+        2340,
+        400
+      ]
+    },
+    {
+      "name": "Cancel Failed Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return { json: $json.result.reply };"
+      },
+      "notesInFlow": false,
+      "id": "ca44aa4b-6d7f-4330-a6ca-e6f863740ab1",
+      "position": [
+        2600,
+        400
+      ]
+    },
+    {
+      "name": "Send Cancel-Failed Reply",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__WF_WA-02__"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "23110068-b363-441a-a8f1-70fdc8596573",
+      "position": [
+        2860,
+        400
+      ]
+    },
+    {
+      "name": "Cancelled (Cal.com sends the message)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "parameters": {},
+      "id": "8f009f4a-a1bd-41fb-adbc-6695792d2b52",
+      "position": [
+        2600,
+        600
+      ]
+    }
+  ],
+  "connections": {
+    "Start": {
+      "main": [
+        [
+          {
+            "node": "Classify Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Messages": {
+      "main": [
+        [
+          {
+            "node": "Record Inbound & Apply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Inbound & Apply": {
+      "main": [
+        [
+          {
+            "node": "Notify Staff (flush alerts)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "AI Turns",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Emergency → Alert Staff Now",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Cancel Actions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Staff (flush alerts)": {
+      "main": [
+        [
+          {
+            "node": "Replies To Send",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Replies To Send": {
+      "main": [
+        [
+          {
+            "node": "Send Acknowledgement",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Turns": {
+      "main": [
+        [
+          {
+            "node": "WA-40 AI Receptionist",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Emergency → Alert Staff Now": {
+      "main": [
+        [
+          {
+            "node": "WA-23 Staff Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cancel Actions": {
+      "main": [
+        [
+          {
+            "node": "Cancel Target",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cancel Target": {
+      "main": [
+        [
+          {
+            "node": "Can Cancel?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Can Cancel?": {
+      "main": [
+        [
+          {
+            "node": "Cancel Booking in Cal.com",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Cancel Outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cancel Booking in Cal.com": {
+      "main": [
+        [
+          {
+            "node": "Cancel Outcome",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Cancel Outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cancel Outcome": {
+      "main": [
+        [
+          {
+            "node": "Record Cancel Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Cancel Result": {
+      "main": [
+        [
+          {
+            "node": "Tell Patient It Failed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tell Patient It Failed?": {
+      "main": [
+        [
+          {
+            "node": "Cancel Failed Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Cancelled (Cal.com sends the message)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cancel Failed Reply": {
+      "main": [
+        [
+          {
+            "node": "Send Cancel-Failed Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": false,
+    "saveDataSuccessExecution": "none",
+    "errorWorkflow": "__WF_WA-04__"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "clinicAutomationKey": "WA-05",
+    "folder": "00 - CORE"
+  }
+}

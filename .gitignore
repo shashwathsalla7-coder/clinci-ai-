@@ -1,0 +1,32 @@
+# Only the code goes to GitHub. Everything else stays on this laptop.
+/*
+!/.gitignore
+!/README.md
+!/db/
+!/workflows/
+!/tools/
+!/dashboard/
+!/docker/
+!/docs/
+!/templates/
+!/onboarding/
+
+# Never save secrets, logins or private data
+**/.env
+**/.env.*
+!**/.env.example
+**/node_modules/
+**/*.bak
+**/*.bak.js
+**/*.key
+**/*.pem
+**/*secret*.txt
+**/*key*.txt
+dashboard/users.json
+dashboard/onboarding-data/
+dashboard/PROJECT_STATUS.md
+onboarding/out/
+deploy/
+backups/
+test-results/
+tools/exam/results/

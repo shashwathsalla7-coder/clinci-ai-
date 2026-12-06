@@ -1,0 +1,534 @@
+{
+  "name": "WA-00 Health Check",
+  "nodes": [
+    {
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## WA-00 Health Check\nEvery 15 min: dispatcher heartbeat, overdue / stuck / uncertain jobs, webhook failures, and Meta token validity.\nIssues → alert → WA-04.\n\nDaily 03:30 IST: retention cleanup (`wa.fn_cleanup`).\n\n`GET /webhook/wa/health` returns `{ok, issues}` only — safe for an uptime monitor.",
+        "width": 500,
+        "height": 240
+      },
+      "id": "01e17743-5177-455b-a1b9-eade08ace2ec",
+      "position": [
+        0,
+        -400
+      ]
+    },
+    {
+      "name": "Every 15 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      },
+      "id": "1e3463b2-9801-426a-acfd-085a5f2820b0",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Health Snapshot",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_health_snapshot($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({}) ] }}"
+        }
+      },
+      "id": "dc3ec591-55a0-4fae-a131-05fabc6e7628",
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "name": "Meta Check Target",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const s = $input.first().json.result || {};\nconst env = s.environment === 'LIVE' ? 'LIVE' : 'TEST_API';\nconst acc = (s.accounts || []).find((a) => a.environment === env) || {};\nreturn [{ json: { env, url: acc.phone_number_id ? 'https://graph.facebook.com/' + acc.graph_api_version + '/' + acc.phone_number_id + '?fields=id,quality_rating' : 'https://graph.facebook.com/v27.0/me' } }];"
+      },
+      "notesInFlow": false,
+      "id": "fc975a71-e817-4883-a153-10f70900c568",
+      "position": [
+        520,
+        0
+      ]
+    },
+    {
+      "name": "Which Sender",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 2,
+        "output": "={{ $json.env === 'LIVE' ? 1 : 0 }}"
+      },
+      "id": "b9ef1d5e-1c64-49ed-ad4a-3316354d5451",
+      "position": [
+        780,
+        0
+      ]
+    },
+    {
+      "name": "Check Meta Token (TEST)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "credentials": {
+        "whatsAppApi": {
+          "id": "__CRED_WA_TEST__",
+          "name": "WA – TEST sender"
+        }
+      },
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "whatsAppApi",
+        "options": {
+          "timeout": 15000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "9f8a1743-be37-405d-a284-3923846d6f04",
+      "position": [
+        1040,
+        -200
+      ]
+    },
+    {
+      "name": "Check Meta Token (LIVE)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "credentials": {
+        "whatsAppApi": {
+          "id": "__CRED_WA_LIVE__",
+          "name": "WA – LIVE sender"
+        }
+      },
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "whatsAppApi",
+        "options": {
+          "timeout": 15000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "4c74e32a-d8c1-41a8-a018-8a0369072703",
+      "position": [
+        1040,
+        200
+      ]
+    },
+    {
+      "name": "Evaluate Health",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const snap = $('Health Snapshot').first().json.result || {};\nconst meta = $input.first().json;\nconst issues = [...(snap.issues || [])];\nconst code = meta?.body?.error?.code ?? meta?.error?.code;\nif (meta.statusCode === undefined && meta.error) issues.push('META_API_UNREACHABLE');\nelse if (meta.statusCode === 401 || code === 190 || code === 0) issues.push('META_TOKEN_INVALID_OR_EXPIRED');\nelse if (meta.statusCode && meta.statusCode >= 400) issues.push('META_API_ERROR_' + meta.statusCode);\nreturn [{ json: { ok: issues.length === 0, issues, checked_at: snap.checked_at, environment: snap.environment,\n                  summary: { pending_jobs: snap.pending_jobs, overdue: snap.pending_overdue, uncertain: snap.uncertain_messages,\n                             open_failed_jobs: snap.open_failed_jobs, open_escalations: snap.open_escalations } } }];"
+      },
+      "notesInFlow": false,
+      "id": "0db46b76-3e0e-44e8-a9c2-3af8693f6192",
+      "position": [
+        1300,
+        0
+      ]
+    },
+    {
+      "name": "Healthy?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "6517c279-8815-439a-a0a4-a26beacfd75d",
+              "leftValue": "={{ !!($json.ok === true) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b2169808-40b6-45d2-a875-7114b0a4d230",
+      "position": [
+        1560,
+        0
+      ]
+    },
+    {
+      "name": "All Good",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "parameters": {},
+      "id": "4e336873-50a6-460d-ace5-2106c3dde7f9",
+      "position": [
+        1820,
+        -200
+      ]
+    },
+    {
+      "name": "Raise Health Alert",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_raise_alert($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ severity: $json.issues.some(i => i.startsWith('META_TOKEN') || i === 'DISPATCHER_NOT_RUNNING') ? 'critical' : 'warning', alert_type: 'health_check', message: 'Health check issues: ' + $json.issues.join(', '), context: $json.summary, dedupe_key: 'health:' + $json.issues.join(',') + ':' + new Date().toISOString().slice(0, 13) }) ] }}"
+        }
+      },
+      "id": "47bfdf9d-338c-45c0-a475-0eae7cd13b78",
+      "position": [
+        1820,
+        200
+      ]
+    },
+    {
+      "name": "Send Alerts (WA-04)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__WF_WA-04__"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "ccd6ce6a-4a2f-49f1-a550-924922f0b228",
+      "position": [
+        2080,
+        200
+      ]
+    },
+    {
+      "name": "Daily 03:30",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 3,
+              "triggerAtMinute": 30
+            }
+          ]
+        }
+      },
+      "id": "36f6bede-c97e-46be-aa6a-4c08f6f53688",
+      "position": [
+        0,
+        600
+      ]
+    },
+    {
+      "name": "Retention Cleanup",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_cleanup($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({}) ] }}"
+        }
+      },
+      "id": "fe57db32-a9e3-42be-a5e9-c702c3981c77",
+      "position": [
+        260,
+        600
+      ]
+    },
+    {
+      "name": "Health Endpoint",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "bfe130a7-a43f-4124-a375-5ec427dca8d4",
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "wa/health",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "e78399c3-8d54-4177-a1cd-be34195ff9d0",
+      "position": [
+        0,
+        1000
+      ]
+    },
+    {
+      "name": "Health Snapshot (endpoint)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_health_snapshot($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({}) ] }}"
+        }
+      },
+      "id": "c263ca40-2437-4622-a845-99756c204094",
+      "position": [
+        260,
+        1000
+      ]
+    },
+    {
+      "name": "Respond Health",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ ({ ok: $json.result.ok, issues: $json.result.issues, checked_at: $json.result.checked_at }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "5512c469-a986-4b68-a5d1-8c8b7c6f8583",
+      "position": [
+        520,
+        1000
+      ]
+    }
+  ],
+  "connections": {
+    "Every 15 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Health Snapshot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Health Snapshot": {
+      "main": [
+        [
+          {
+            "node": "Meta Check Target",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Meta Check Target": {
+      "main": [
+        [
+          {
+            "node": "Which Sender",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Which Sender": {
+      "main": [
+        [
+          {
+            "node": "Check Meta Token (TEST)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Check Meta Token (LIVE)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Meta Token (TEST)": {
+      "main": [
+        [
+          {
+            "node": "Evaluate Health",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Meta Token (LIVE)": {
+      "main": [
+        [
+          {
+            "node": "Evaluate Health",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluate Health": {
+      "main": [
+        [
+          {
+            "node": "Healthy?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Healthy?": {
+      "main": [
+        [
+          {
+            "node": "All Good",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Raise Health Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Raise Health Alert": {
+      "main": [
+        [
+          {
+            "node": "Send Alerts (WA-04)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 03:30": {
+      "main": [
+        [
+          {
+            "node": "Retention Cleanup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Health Endpoint": {
+      "main": [
+        [
+          {
+            "node": "Health Snapshot (endpoint)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Health Snapshot (endpoint)": {
+      "main": [
+        [
+          {
+            "node": "Respond Health",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": false,
+    "errorWorkflow": "__WF_WA-04__"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "clinicAutomationKey": "WA-00",
+    "folder": "00 - CORE"
+  }
+}

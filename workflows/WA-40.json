@@ -1,0 +1,517 @@
+{
+  "name": "WA-40 WhatsApp AI Receptionist",
+  "nodes": [
+    {
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## WA-40 WhatsApp AI Receptionist\nCalled by WA-05 for a typed patient message when the clinic has `ai_receptionist.enabled`.\n\nThe database is the brain's state machine: **AI Step** (`wa.fn_ai_step`) says what to do next and this workflow only does it:\n- **model** → ask Claude (Messages API), give the answer back\n- **http_get / http_post** → call Cal.com for a tool (free slots, book, cancel, reschedule) with the clinic's own key\n- **reply** → send the text through WA-02 (free text, 24h service window)\n- **done** → stop\n\nLimits, language rules, the six tools and every safety check live in `db/002b_ai_receptionist.sql`. After a booking / cancel / reschedule Cal.com's webhook (WA-01) sends the official template.",
+        "width": 620,
+        "height": 320
+      },
+      "id": "b808638c-2ce6-4740-a1b1-49a5f4bc7e2a",
+      "position": [
+        0,
+        -600
+      ]
+    },
+    {
+      "name": "Start",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "57fc07ae-9af9-493a-a45c-d45209e1f801",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Start Turn",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const i = $input.first().json || {};\nreturn [{ json: { kind: 'start', inbound_id: i.inbound_id, execution_id: String($execution.id) } }];"
+      },
+      "notesInFlow": false,
+      "id": "1f0fed4f-3e1a-402a-a691-2fe0bd9ac7f8",
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "name": "AI Step",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_ai_step($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json) ] }}"
+        }
+      },
+      "id": "872a218d-7e0d-4071-aadd-8a496d0293cf",
+      "position": [
+        520,
+        0
+      ]
+    },
+    {
+      "name": "Next Action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 5,
+        "output": "={{ ({ model: 0, http_get: 1, http_post: 2, reply: 3 })[$json.result.action] ?? 4 }}"
+      },
+      "id": "e4661729-03f4-4add-ab0c-28f82b1ee3d9",
+      "position": [
+        780,
+        0
+      ]
+    },
+    {
+      "name": "Ask Claude",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.result.request.url }}",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-api-key",
+              "value": "={{ $json.result.request.api_key }}"
+            },
+            {
+              "name": "anthropic-version",
+              "value": "={{ $json.result.request.api_version }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.result.request.body) }}",
+        "options": {
+          "timeout": 90000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "onError": "continueErrorOutput",
+      "id": "d13fbae2-a458-4b19-a867-d84002719faf",
+      "position": [
+        1040,
+        -400
+      ]
+    },
+    {
+      "name": "Model Answer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Claude's answer (or the HTTP error) goes back to the database unchanged.\nconst r = $json || {};\nconst body = (typeof r.body === 'string') ? (() => { try { return JSON.parse(r.body); } catch { return {}; } })() : (r.body || {});\nreturn { json: { kind: 'model', execution_id: String($execution.id), status: Number(r.statusCode) || 0, body } };"
+      },
+      "notesInFlow": false,
+      "id": "7b7c50bd-2d75-4547-a8d6-5836512a4c6b",
+      "position": [
+        1300,
+        -400
+      ]
+    },
+    {
+      "name": "Cal.com (read)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.result.request.url }}",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "cal-api-version",
+              "value": "={{ $json.result.request.version }}"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            },
+            {
+              "name": "Authorization",
+              "value": "={{ $json.result.request.auth }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 25000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "onError": "continueErrorOutput",
+      "id": "476a78e6-d35d-492d-a46c-f0be4c12b219",
+      "position": [
+        1040,
+        -200
+      ]
+    },
+    {
+      "name": "Cal.com (change)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.result.request.url }}",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "cal-api-version",
+              "value": "={{ $json.result.request.version }}"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            },
+            {
+              "name": "Authorization",
+              "value": "={{ $json.result.request.auth }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.result.request.body) }}",
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "onError": "continueErrorOutput",
+      "id": "91b3d46d-569b-4a6c-a34b-8a2dc08f18f3",
+      "position": [
+        1040,
+        0
+      ]
+    },
+    {
+      "name": "Tool Answer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Cal.com's answer to a tool call (availability / book / cancel / reschedule).\nconst r = $json || {};\nconst body = (typeof r.body === 'string') ? (() => { try { return JSON.parse(r.body); } catch { return {}; } })() : (r.body || {});\nreturn { json: { kind: 'http', execution_id: String($execution.id), status: Number(r.statusCode) || 0, body } };"
+      },
+      "notesInFlow": false,
+      "id": "dc03cb3b-b999-4cd0-a14c-89886fe21ec8",
+      "position": [
+        1300,
+        0
+      ]
+    },
+    {
+      "name": "Reply Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return { json: $json.result.reply };"
+      },
+      "notesInFlow": false,
+      "id": "11b02dc5-a249-4a70-ac24-0e1715ab77f8",
+      "position": [
+        1040,
+        200
+      ]
+    },
+    {
+      "name": "Send Reply",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__WF_WA-02__"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true,
+      "id": "beaf5b0a-2f7f-44e3-a8e8-07dd4aedcbc3",
+      "position": [
+        1300,
+        200
+      ]
+    },
+    {
+      "name": "Reply Sent",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return { json: { kind: 'sent', execution_id: String($execution.id), send_status: $json.status || null } };"
+      },
+      "notesInFlow": false,
+      "id": "5a13ecc6-0821-43d5-a6b5-6cd531473d93",
+      "position": [
+        1560,
+        200
+      ]
+    },
+    {
+      "name": "Done",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "parameters": {},
+      "id": "b022d7b6-58bc-41de-a87b-8a219b55eddd",
+      "position": [
+        1040,
+        400
+      ]
+    }
+  ],
+  "connections": {
+    "Start": {
+      "main": [
+        [
+          {
+            "node": "Start Turn",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start Turn": {
+      "main": [
+        [
+          {
+            "node": "AI Step",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Step": {
+      "main": [
+        [
+          {
+            "node": "Next Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Next Action": {
+      "main": [
+        [
+          {
+            "node": "Ask Claude",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Cal.com (read)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Cal.com (change)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reply Input",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Done",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask Claude": {
+      "main": [
+        [
+          {
+            "node": "Model Answer",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Model Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Model Answer": {
+      "main": [
+        [
+          {
+            "node": "AI Step",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cal.com (read)": {
+      "main": [
+        [
+          {
+            "node": "Tool Answer",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Tool Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cal.com (change)": {
+      "main": [
+        [
+          {
+            "node": "Tool Answer",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Tool Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tool Answer": {
+      "main": [
+        [
+          {
+            "node": "AI Step",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reply Input": {
+      "main": [
+        [
+          {
+            "node": "Send Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Reply": {
+      "main": [
+        [
+          {
+            "node": "Reply Sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reply Sent": {
+      "main": [
+        [
+          {
+            "node": "AI Step",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": false,
+    "saveDataSuccessExecution": "none",
+    "errorWorkflow": "__WF_WA-04__"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "clinicAutomationKey": "WA-40",
+    "folder": "00 - CORE"
+  }
+}

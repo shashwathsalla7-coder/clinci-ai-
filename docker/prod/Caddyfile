@@ -1,0 +1,37 @@
+{
+	email {$ADMIN_EMAIL}
+}
+
+# Public webhook host: ONLY the WhatsApp automation endpoints are reachable.
+{$HOOKS_DOMAIN} {
+	encode gzip
+	# + the two voice-receptionist endpoints (OmniDimension; locked with the X-Voice-Secret header)
+	@wa path /webhook/wa/calcom /webhook/wa/meta /webhook/wa/staff/consultation-completed /webhook/wa/health /webhook/multi-doctor-calendar /webhook/clinic-cancel-reschedule-v2
+	handle @wa {
+		reverse_proxy n8n:5678
+	}
+	handle {
+		respond "Not found" 404
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		-Server
+	}
+}
+
+# Editor host: Caddy basic auth in front of n8n's own login.
+# Optionally add an IP allow-list:  @blocked not remote_ip 203.0.113.10/32  →  respond @blocked 403
+{$EDITOR_DOMAIN} {
+	encode gzip
+	basic_auth {
+		{$EDITOR_BASIC_USER} {$EDITOR_BASIC_HASH}
+	}
+	reverse_proxy n8n:5678
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Frame-Options DENY
+		X-Content-Type-Options nosniff
+		-Server
+	}
+}

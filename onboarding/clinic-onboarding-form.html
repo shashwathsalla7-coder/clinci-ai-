@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Clinic Onboarding Form</title>
+<style>
+  @page { size: A4; margin: 13mm 13mm 15mm; }
+  * { box-sizing: border-box; }
+  body { font-family: "Segoe UI", Arial, sans-serif; color: #14201d; font-size: 10pt; line-height: 1.4; margin: 0; }
+  h1 { font-size: 22pt; margin: 0 0 1mm; letter-spacing: -.02em; }
+  h2 { font-size: 13.5pt; margin: 5mm 0 1.5mm; color: #0e7c74; display: flex; align-items: baseline; gap: 3mm; flex-wrap: wrap; }
+  h2:first-child { margin-top: 0; }
+  h3 { font-size: 10.5pt; margin: 3mm 0 1mm; }
+  p { margin: 0 0 1.5mm; }
+  .sub { color: #4a5653; font-size: 10.5pt; margin-bottom: 4mm; }
+  .page { page-break-after: always; }
+  .page:last-child { page-break-after: auto; }
+  table { page-break-inside: avoid; width: 100%; border-collapse: collapse; margin: 1mm 0 2mm; font-size: 9.5pt; }
+  th { text-align: left; background: #e6f2f0; color: #0b4f4a; font-weight: 600; padding: 1.5mm 2mm; border: 1px solid #cfe3e0; }
+  td { padding: 1.6mm 2mm; border: 1px solid #dfe6e4; vertical-align: top; }
+  td.q { width: 42%; color: #2c3633; }
+  td.q small { display: block; color: #6a7572; font-size: 8.3pt; margin-top: .3mm; }
+  td.a { height: 8.5mm; background: #fff; }
+  tr { page-break-inside: avoid; }
+  .use { font-size: 7.8pt; font-weight: 600; color: #0b4f4a; background: #e6f2f0; border-radius: 99px; padding: .3mm 2mm; white-space: nowrap; }
+  h2 { page-break-after: avoid; } .box { border: 1px solid #cfe3e0; background: #f4faf9; border-radius: 2.5mm; padding: 2.5mm 3.5mm; margin: 1.5mm 0 2.5mm; page-break-inside: avoid; }
+  .built { border-color: #cbe6d3; background: #f1f9f3; }
+  .built b.t { color: #1a7a4c; }
+  .warn { border-color: #f0d9b5; background: #fdf7ec; }
+  ul { margin: .8mm 0 1mm 5mm; padding: 0; } li { margin: .4mm 0; }
+  .chk { font-family: Consolas, monospace; color: #0e7c74; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 3mm; }
+  .small { font-size: 8.6pt; color: #4a5653; }
+  .doc td.a { height: 7.5mm; }
+  .hours td { height: 7.5mm; text-align: center; } .hours td:first-child { text-align: left; font-weight: 600; width: 22%; }
+  .sign td { height: 12mm; }
+</style>
+</head>
+<body>
+
+<!-- ================= PAGE 1 ================= -->
+<section>
+  <h1>Clinic Onboarding Form</h1>
+  <p class="sub">Fill this once. From it we set up everything for your clinic: the AI phone receptionist, WhatsApp messages, the WhatsApp chat assistant and your dashboard. About 20 minutes.</p>
+
+  <div class="box">
+    <b>What your clinic gets</b>
+    <ul>
+      <li><b>AI phone receptionist</b> <span class="use">Phone AI</span>: answers calls 24 hours in Telugu, English and Hindi; books, moves and cancels appointments in your calendar; answers clinic questions; tells callers if the doctor is running late.</li>
+      <li><b>WhatsApp automation</b> <span class="use">WhatsApp</span>: booking confirmation, reminders (1 day and 2 hours before), doctor-late and doctor-away notices, follow-up after the visit, feedback request.</li>
+      <li><b>WhatsApp chat assistant</b> <span class="use">Chatbot</span>: patients can message to ask questions and book, move or cancel.</li>
+      <li><b>Dashboard</b> <span class="use">Dashboard</span>: today's patients, calls with transcripts, messages, alerts; walk-in booking; "Running late" and "Doctor away" buttons.</li>
+    </ul>
+  </div>
+
+  <div class="box warn">
+    <b>Keep these ready before you start</b>
+    <ul>
+      <li>Each doctor's weekly timings and fees.</li>
+      <li>A phone number for the clinic's WhatsApp that is <b>not</b> already used in the normal WhatsApp app (or be ready to move it to WhatsApp Business).</li>
+      <li>Access to the clinic's Facebook / Meta business account, if one exists.</li>
+      <li>Your Google Maps link and your Google review link.</li>
+    </ul>
+  </div>
+
+  <p class="small"><b>How to read this form:</b> the tags show which part uses each answer. Green boxes marked <b style="color:#1a7a4c">Already built in</b> are fixed safety rules; you only tick that you agree. Leave a line empty if it does not apply.</p>
+
+  <h2>1. Clinic details</h2>
+  <table>
+    <tr><td class="q">Clinic name (exactly as patients should hear it) <span class="use">all</span></td><td class="a"></td></tr>
+    <tr><td class="q">How the AI should pronounce it<small>e.g. "Ravi Ram Clinic" = Ruh-vee Raam</small></td><td class="a"></td></tr>
+    <tr><td class="q">Full address with PIN <span class="use">Phone AI</span> <span class="use">Chatbot</span></td><td class="a" style="height:12mm"></td></tr>
+    <tr><td class="q">Landmark<small>e.g. Opposite ABC Mall, above XYZ Pharmacy</small></td><td class="a"></td></tr>
+    <tr><td class="q">Google Maps link <span class="use">WhatsApp</span></td><td class="a"></td></tr>
+    <tr><td class="q">Clinic phone number shown to patients <span class="use">WhatsApp</span></td><td class="a"></td></tr>
+    <tr><td class="q">Clinic email</td><td class="a"></td></tr>
+    <tr><td class="q">Website (if any)</td><td class="a"></td></tr>
+    <tr><td class="q">Google review link <span class="use">WhatsApp</span><small>Sent to patients 2 days after the visit to ask for a review.</small></td><td class="a"></td></tr>
+    <tr><td class="q">Clinic type / specialty<small>e.g. General medicine, Dental, Paediatrics</small></td><td class="a"></td></tr>
+  </table>
+</section>
+
+<!-- ================= PAGE 2: doctors + hours ================= -->
+<section>
+  <h2>2. Doctors <span class="use">Phone AI</span> <span class="use">Chatbot</span> <span class="use">Dashboard</span></h2>
+  <p class="small">One block per doctor. A clinic with one doctor fills Doctor 1 only. We create a booking calendar for each doctor from these timings, so they must be exact.</p>
+  <table class="doc"><tr><th style="width:36%"></th><th>Doctor 1</th><th>Doctor 2 (if any)</th></tr><tr><td class="q">Name as the AI says it<small>e.g. Dr Ravi</small></td><td class="a"></td><td class="a"></td></tr><tr><td class="q">Full name and qualifications</td><td class="a"></td><td class="a"></td></tr><tr><td class="q">Pronunciation</td><td class="a"></td><td class="a"></td></tr><tr><td class="q">Specialty</td><td class="a"></td><td class="a"></td></tr><tr><td class="q">Languages the doctor speaks</td><td class="a"></td><td class="a"></td></tr><tr><td class="q">Length of one appointment<small>e.g. 15 / 20 / 30 min</small></td><td class="a"></td><td class="a"></td></tr><tr><td class="q">New patient fee (Rs)</td><td class="a"></td><td class="a"></td></tr><tr><td class="q">Follow-up fee (Rs) and how many days it is valid</td><td class="a"></td><td class="a"></td></tr><tr><td class="q">Doctor's mobile<small>for a doctor login and alerts only, never given to patients</small></td><td class="a"></td><td class="a"></td></tr></table>
+  <p class="small">More doctors: copy this block on a separate sheet.</p>
+
+  <h2>3. Timings, breaks and holidays <span class="use">all</span></h2>
+  <p class="small">Write times like "9:00 AM - 1:00 PM, 4:00 PM - 8:00 PM". Write "Closed" for days off. If a doctor has different timings, write them in that doctor's column.</p>
+  <table class="hours">
+    <tr><th>Day</th><th>Clinic / Doctor 1</th><th>Doctor 2 (if different)</th></tr>
+    <tr><td>Monday</td><td></td><td></td></tr>
+    <tr><td>Tuesday</td><td></td><td></td></tr>
+    <tr><td>Wednesday</td><td></td><td></td></tr>
+    <tr><td>Thursday</td><td></td><td></td></tr>
+    <tr><td>Friday</td><td></td><td></td></tr>
+    <tr><td>Saturday</td><td></td><td></td></tr>
+    <tr><td>Sunday</td><td></td><td></td></tr>
+  </table>
+  <table>
+    <tr><td class="q">Holidays and festival closures known in advance</td><td class="a"></td></tr>
+    <tr><td class="q">How far ahead can patients book?<small>e.g. up to 30 days</small></td><td class="a"></td></tr>
+    <tr><td class="q">Latest time a same-day booking is allowed<small>e.g. up to 1 hour before closing</small></td><td class="a"></td></tr>
+  </table>
+  <div class="box built"><b class="t">Already built in:</b> if a doctor must leave suddenly or is running late, reception presses one button on the dashboard. Patients get a WhatsApp, and the AI tells callers the same news.</div>
+</section>
+
+<!-- ================= PAGE 3: services, rules ================= -->
+<section>
+  <h2>4. Services, fees and payment <span class="use">Phone AI</span> <span class="use">Chatbot</span></h2>
+  <p class="small">The AI only quotes fees written here. If a fee is not listed, it says the clinic will tell them.</p>
+  <table>
+    <tr><th style="width:42%">Service</th><th>Fee (Rs)</th><th>Notes (time, preparation, booking needed?)</th></tr>
+    <tr><td style="height:7.5mm"></td><td></td><td></td></tr><tr><td style="height:7.5mm"></td><td></td><td></td></tr>
+    <tr><td style="height:7.5mm"></td><td></td><td></td></tr><tr><td style="height:7.5mm"></td><td></td><td></td></tr>
+    <tr><td style="height:7.5mm"></td><td></td><td></td></tr><tr><td style="height:7.5mm"></td><td></td><td></td></tr>
+  </table>
+  <table>
+    <tr><td class="q">Services you do NOT offer<small>so the AI can say no politely, e.g. "no X-ray, no surgery"</small></td><td class="a"></td></tr>
+    <tr><td class="q">Payment methods<small>Cash / UPI / Card</small></td><td class="a"></td></tr>
+    <tr><td class="q">Insurance or cashless accepted? Which companies?</td><td class="a"></td></tr>
+    <tr><td class="q">Video or phone consultation available? Fee and how it works</td><td class="a"></td></tr>
+  </table>
+
+  <h2>5. Appointment rules <span class="use">Phone AI</span> <span class="use">Chatbot</span></h2>
+  <table>
+    <tr><td class="q">Walk-ins allowed without booking?<small>e.g. "Yes, but booked patients go first"</small></td><td class="a"></td></tr>
+    <tr><td class="q">How early should patients arrive, and why?<small>e.g. 10 min, for registration and BP check</small></td><td class="a"></td></tr>
+    <tr><td class="q">What patients should bring<small>e.g. old prescriptions, reports, ID</small></td><td class="a"></td></tr>
+    <tr><td class="q">Late arrival: grace time and what happens after</td><td class="a"></td></tr>
+    <tr><td class="q">Cancellation: how much notice you would like</td><td class="a"></td></tr>
+    <tr><td class="q">No-show rule (if any)</td><td class="a"></td></tr>
+    <tr><td class="q">Can a family member book for a child or parent?<small>The patient's own name is used for the booking.</small></td><td class="a"></td></tr>
+    <tr><td class="q">Children: must a parent or guardian come?</td><td class="a"></td></tr>
+  </table>
+  <div class="box built">
+    <b class="t">Already built in (tick to agree):</b>
+    <ul style="list-style:none;margin-left:0">
+      <li><span class="chk">[ ]</span> The AI only offers times that are free in the live calendar, and only says "booked" after the calendar confirms it.</li>
+      <li><span class="chk">[ ]</span> Double booking is impossible: if two people want the same time, the second is offered another time.</li>
+      <li><span class="chk">[ ]</span> Patients are recognised by the phone number they call or message from. No date of birth or ID is asked on the phone.</li>
+      <li><span class="chk">[ ]</span> A booking can only be moved or cancelled from the number it was made with. Someone else's booking is never changed; that person must call from their own number.</li>
+      <li><span class="chk">[ ]</span> The patient is asked "Can we send the details on WhatsApp?" before any WhatsApp is sent (required by law).</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ================= PAGE 4: WhatsApp + voice ================= -->
+<section>
+  <h2>6. WhatsApp setup <span class="use">WhatsApp</span> <span class="use">Chatbot</span></h2>
+  <table>
+    <tr><td class="q">Phone number for the clinic's official WhatsApp<small>A number not used in the normal WhatsApp app. We register it for you.</small></td><td class="a"></td></tr>
+    <tr><td class="q">Name patients see on WhatsApp<small>usually the clinic name</small></td><td class="a"></td></tr>
+    <tr><td class="q">Who owns the clinic's Facebook / Meta business account? (name, email)</td><td class="a"></td></tr>
+    <tr><td class="q">Message style<small>Tick one</small></td><td class="a"><span class="chk">[ ]</span> Professional (Dear Ravi, ...) &nbsp; <span class="chk">[ ]</span> Friendly (Hello Ravi 👋 ...)</td></tr>
+    <tr><td class="q">Staff WhatsApp numbers for alerts<small>who gets an instant message when a patient needs a person or writes an emergency word</small></td><td class="a"></td></tr>
+    <tr><td class="q">Follow-up message after the visit<small>default: 2 hours after the visit, asking how they feel</small></td><td class="a"><span class="chk">[ ]</span> Yes, default &nbsp; <span class="chk">[ ]</span> Yes, after ____ hours &nbsp; <span class="chk">[ ]</span> No</td></tr>
+    <tr><td class="q">Feedback and Google review request<small>default: 2 days after the visit, max once a month per patient</small></td><td class="a"><span class="chk">[ ]</span> Yes &nbsp; <span class="chk">[ ]</span> No</td></tr>
+  </table>
+  <div class="box built"><b class="t">Already built in:</b> booking confirmation, reminders 1 day and 2 hours before, Confirm / Move / Cancel buttons, doctor-late and doctor-away notices, missed-appointment message, and the STOP keyword to unsubscribe. No messages between 9 PM and 8 AM except urgent ones.</div>
+
+  <h2>7. AI phone receptionist <span class="use">Phone AI</span></h2>
+  <table>
+    <tr><td class="q">Receptionist name<small>default "Priya"</small></td><td class="a"></td></tr>
+    <tr><td class="q">Greeting<small>default "Namaskaram, {clinic}, Priya maatladutunnanu. Ela help cheyyagalanu?"</small></td><td class="a"></td></tr>
+    <tr><td class="q">Languages to support<small>Tick all</small></td><td class="a"><span class="chk">[ ]</span> Telugu &nbsp; <span class="chk">[ ]</span> English &nbsp; <span class="chk">[ ]</span> Hindi &nbsp; <span class="chk">[ ]</span> Other: ______</td></tr>
+    <tr><td class="q">When should calls go to the AI?</td><td class="a"><span class="chk">[ ]</span> All calls &nbsp; <span class="chk">[ ]</span> When busy or not answered &nbsp; <span class="chk">[ ]</span> Only after clinic hours</td></tr>
+    <tr><td class="q">Clinic number that will forward to the AI</td><td class="a"></td></tr>
+    <tr><td class="q">Number to transfer to when a caller asks for a person, and the hours it is answered</td><td class="a"></td></tr>
+    <tr><td class="q">Words or topics the AI must never use</td><td class="a"></td></tr>
+  </table>
+  <div class="box built"><b class="t">Already built in:</b> times are said in English for clarity ("9:30 AM"); the AI follows the caller's language, even mid-call; it never gives medical advice, never reads reports and never changes medicines; unknown questions get "the clinic team will help you"; every call is saved with a transcript on the dashboard.</div>
+</section>
+
+<!-- ================= PAGE 5: safety + FAQ ================= -->
+<section>
+  <h2>8. Emergency and safety <span class="use">all</span></h2>
+  <div class="box built">
+    <b class="t">Already built in (tick to agree):</b>
+    <ul style="list-style:none;margin-left:0">
+      <li><span class="chk">[ ]</span> If a caller or WhatsApp message mentions an emergency (chest pain, cannot breathe, fainting, heavy bleeding, accident, poison, self-harm and more, in Telugu, Hindi and English), booking stops at once and the patient is told to call <b>108</b> (ambulance) or <b>112</b> and go to the nearest emergency hospital.</li>
+      <li><span class="chk">[ ]</span> Clinic staff get an instant WhatsApp alert, even at night, and it shows in red on the dashboard.</li>
+      <li><span class="chk">[ ]</span> The AI never diagnoses, never says "it is nothing serious", and never suggests medicines.</li>
+    </ul>
+  </div>
+  <table>
+    <tr><td class="q">Nearest emergency hospital: name</td><td class="a"></td></tr>
+    <tr><td class="q">Its address and phone</td><td class="a"></td></tr>
+    <tr><td class="q">Does your clinic handle any emergencies itself? Which?</td><td class="a"></td></tr>
+  </table>
+
+  <h2>9. Questions patients often ask <span class="use">Phone AI</span> <span class="use">Chatbot</span></h2>
+  <p class="small">Short answers in your own words. The AI answers only from these; anything else goes to the clinic team.</p>
+  <table>
+    <tr><th style="width:42%">Question</th><th>Your answer</th></tr>
+    <tr><td>Is there parking? Two-wheeler / car?</td><td class="a"></td></tr>
+    <tr><td>Which floor? Is there a lift / wheelchair access?</td><td class="a"></td></tr>
+    <tr><td>Do you have a pharmacy? Timings?</td><td class="a"></td></tr>
+    <tr><td>Where should I do blood tests / scans? Home collection?</td><td class="a"></td></tr>
+    <tr><td>How do I get my reports, and how long do they take?</td><td class="a"></td></tr>
+    <tr><td>Can I get a medical / sick-leave certificate?<small>(Only after the doctor sees you.)</small></td><td class="a"></td></tr>
+    <tr><td>Can I get my prescription renewed without a visit?</td><td class="a"></td></tr>
+    <tr><td>Is there a waiting time? How long usually?</td><td class="a"></td></tr>
+    <tr><td>Your own question 1</td><td class="a"></td></tr>
+    <tr><td>Your own question 2</td><td class="a"></td></tr>
+    <tr><td>Your own question 3</td><td class="a"></td></tr>
+  </table>
+</section>
+
+<!-- ================= PAGE 6: logins, privacy, sign-off ================= -->
+<section>
+  <h2>10. Dashboard logins <span class="use">Dashboard</span></h2>
+  <p class="small">Each person gets their own login. Only the owner sees money (revenue, costs). Reception sees everything else. Doctors see the full calendar and can mark themselves late or away.</p>
+  <table>
+    <tr><th>Name</th><th>Role</th><th>Mobile</th></tr>
+    <tr><td style="height:7.5mm"></td><td>Owner</td><td></td></tr>
+    <tr><td style="height:7.5mm"></td><td>Reception</td><td></td></tr>
+    <tr><td style="height:7.5mm"></td><td>Reception</td><td></td></tr>
+    <tr><td style="height:7.5mm"></td><td>Doctor</td><td></td></tr>
+    <tr><td style="height:7.5mm"></td><td>Doctor</td><td></td></tr>
+  </table>
+  <table>
+    <tr><td class="q">Clinic logo (send the image) and a colour, if you want the dashboard in your colours</td><td class="a"></td></tr>
+  </table>
+
+  <h2>11. Privacy (India's DPDP Act) <span class="use">all</span></h2>
+  <table>
+    <tr><td class="q">Grievance contact for patients' privacy questions: name</td><td class="a"></td></tr>
+    <tr><td class="q">Their email and phone</td><td class="a"></td></tr>
+  </table>
+  <div class="box built"><b class="t">Already built in:</b> patients agree before any WhatsApp; they can stop anytime by sending STOP; they can ask for a copy of their data or for it to be deleted (MY DATA / DELETE MY DATA), and the request appears on the dashboard; call transcripts are deleted after 90 days; your clinic's privacy notice is published from these details.</div>
+
+  <h2>12. Sign-off</h2>
+  <p class="small">I confirm these details are correct, and I agree to the built-in rules ticked above.</p>
+  <table class="sign">
+    <tr><th>Clinic owner name</th><th>Signature</th><th>Date</th></tr>
+    <tr><td></td><td></td><td></td></tr>
+  </table>
+  <div class="box">
+    <b>What happens next</b>
+    <ul>
+      <li><b>Day 1:</b> we set up your calendar, AI receptionist, WhatsApp and dashboard from this form.</li>
+      <li><b>Day 2 to 3:</b> WhatsApp approval by Meta (usually 1 to 2 days). Meanwhile we make test calls and send test messages to your own phone only.</li>
+      <li><b>Go-live:</b> after you are happy with the test day, we switch on real calls and messages, and train your reception in 15 minutes.</li>
+    </ul>
+  </div>
+</section>
+
+</body>
+</html>

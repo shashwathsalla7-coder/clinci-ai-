@@ -1,0 +1,978 @@
+{
+  "name": "WA-24 Doctor Away (urgent leave)",
+  "nodes": [
+    {
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## WA-24 Doctor Away (urgent leave)\n`POST /webhook/wa/staff/doctor-away` with `Authorization: Bearer <desk or staff token>` (the token decides the clinic).\nBody `{ \"doctor_key\": \"ram\", \"date\": \"2026-11-25\", \"from\": \"14:00\", \"to\": \"18:00\", \"reason\": \"...\", \"mode\": \"preview\" | \"apply\" }`\n\n**preview** lists the booked patients and changes nothing.\n**apply**: 1) blocks the time in the doctor's Cal.com working hours (date override), 2) marks each appointment cancelled + stops its reminders, 3) cancels it in Cal.com (Cal.com's own webhook then does nothing, so no second \"cancelled\" message), 4) sends ONE `doctor_unavailable` WhatsApp with the doctor's booking link. If Cal.com refuses a cancel, that appointment is put back and listed to call.\n\nSuccessful runs are not saved (they carry the clinic's Cal.com key).",
+        "width": 620,
+        "height": 320
+      },
+      "id": "a1247b22-0cb7-430c-ae70-431f0b18fd4b",
+      "position": [
+        0,
+        -600
+      ]
+    },
+    {
+      "name": "Front Desk: Doctor Away",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "5f2ae6f9-7212-41c5-a6cf-293a8eb3e102",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "wa/staff/doctor-away",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "3c2ff785-8c70-4297-a024-20294c466626",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Extract Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// The desk/staff token arrives in the Authorization header; the body says which doctor and when.\nconst hook = $('Front Desk: Doctor Away').first().json;\nconst b = (hook.body && typeof hook.body === 'object' && !Array.isArray(hook.body)) ? hook.body : {};\nconst s = (v, n) => String(v ?? '').trim().slice(0, n);\nreturn [{ json: { source: 'desk', signature: (hook.headers || {})['authorization'] || '',\n  request: { doctor_key: s(b.doctor_key || b.doctor, 40), date: s(b.date, 10), from: s(b.from, 5), to: s(b.to, 5),\n             reason: s(b.reason, 200), mode: s(b.mode, 10) || 'preview', actor: s(b.actor, 80) || 'front desk',\n             block_calendar: b.block_calendar !== false } } }];"
+      },
+      "notesInFlow": false,
+      "id": "59c12724-6a8f-4a05-a414-09ba4ae12b12",
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "name": "Verify Desk Token",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_verify_signature($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ source: 'desk', signature: $json.signature }) ] }}"
+        }
+      },
+      "id": "aae409a0-e278-464b-a03c-2e26436fe9e5",
+      "position": [
+        520,
+        0
+      ]
+    },
+    {
+      "name": "Token Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b77cd4e8-3a49-45d7-a348-928683f62836",
+              "leftValue": "={{ !!($json.result.valid === true) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f936fdc7-54bf-484a-ae84-14933ff12608",
+      "position": [
+        780,
+        0
+      ]
+    },
+    {
+      "name": "Reject (401)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ ({ ok: false, error: 'unauthorized' }) }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "582394aa-c99e-4126-a0cb-fb667f69cb32",
+      "position": [
+        1040,
+        200
+      ]
+    },
+    {
+      "name": "Request Body",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// clinic_id comes from the verified token, never from the request body\nreturn [{ json: { ...$('Extract Request').first().json.request, clinic_id: $('Verify Desk Token').first().json.result.clinic_id } }];"
+      },
+      "notesInFlow": false,
+      "id": "0b4653c2-71c8-4fa9-a12b-50d58805f91f",
+      "position": [
+        1040,
+        0
+      ]
+    },
+    {
+      "name": "Plan",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_doctor_away($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json) ] }}"
+        }
+      },
+      "id": "f3123218-aa21-4d60-a837-fbfe46168bc1",
+      "position": [
+        1300,
+        0
+      ]
+    },
+    {
+      "name": "Apply?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "28e75203-631b-471c-a760-134863ccdc10",
+              "leftValue": "={{ !!($json.result.ok === true && $json.result.mode === 'apply') }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "973a6c7b-262a-42da-ac4e-8ca66ce80a1e",
+      "position": [
+        1560,
+        0
+      ]
+    },
+    {
+      "name": "Preview Answer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// What the front desk may see: never the Cal.com key or the internal item list.\nconst r = { ...($('Plan').first().json.result || {}) };\ndelete r.items; delete r.calcom_api_key;\nreturn [{ json: r }];"
+      },
+      "notesInFlow": false,
+      "id": "eb8fc5b9-ae9e-4be0-aa25-58fe84c54487",
+      "position": [
+        1820,
+        400
+      ]
+    },
+    {
+      "name": "Respond Preview",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": "={{ $json.ok ? 200 : 400 }}"
+        }
+      },
+      "id": "fdbdde2f-d438-4ead-a114-78016c6f43b0",
+      "position": [
+        2080,
+        400
+      ]
+    },
+    {
+      "name": "Block Calendar?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "48bc4dc0-e5c7-4193-a15d-806315018d1d",
+              "leftValue": "={{ !!($('Request Body').first().json.block_calendar !== false && !!$json.result.calcom_api_key) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "2bf88731-e72a-44ed-a577-14b792702bea",
+      "position": [
+        1820,
+        0
+      ]
+    },
+    {
+      "name": "Read Working Hours",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "GET",
+        "url": "https://api.cal.com/v2/schedules",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "cal-api-version",
+              "value": "2024-06-11"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            },
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $('Plan').first().json.result.calcom_api_key }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 20000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "9dbc254e-f50e-458f-acab-1040d987a4b2",
+      "position": [
+        2080,
+        -200
+      ]
+    },
+    {
+      "name": "Calendar Plan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Turn \"doctor away from..to on date\" into Cal.com date overrides on the doctor's schedule.\n// An override REPLACES that day's working hours, so we keep the hours outside the away window.\nconst plan = $('Plan').first().json.result;\nconst res = $input.first().json;\nconst body = res.body || res;\nconst list = Array.isArray(body?.data) ? body.data : [];\nconst sch = list.find((x) => x.isDefault) || list[0];\nif (!sch) return [{ json: { patch: false, calendar_ok: false, calendar_message: 'Could not read the working hours in the booking calendar (status ' + (res.statusCode ?? '?') + '). Block the time in the booking calendar by hand.' } }];\nconst date = plan.date;\nconst dayName = new Date(date + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });\nconst toMin = (t) => { const [h, m] = String(t).slice(0, 5).split(':').map(Number); return h * 60 + m; };\nconst fmt = (m) => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');\nconst existing = (sch.overrides || []).filter((o) => o.date === date);\nconst base = existing.length ? existing.map((o) => [toMin(o.startTime), toMin(o.endTime)])\n  : (sch.availability || []).filter((a) => (a.days || []).includes(dayName)).map((a) => [toMin(a.startTime), toMin(a.endTime)]);\nconst af = toMin(plan.from), at = toMin(plan.to);\nconst keep = [];\nfor (const [s, e] of base) {\n  if (e <= af || s >= at) { keep.push([s, e]); continue; }\n  if (s < af) keep.push([s, af]);\n  if (e > at) keep.push([at, e]);\n}\nconst mine = keep.filter(([s, e]) => e > s).map(([s, e]) => ({ date, startTime: fmt(s), endTime: fmt(e) }));\nconst dayOff = mine.length === 0;\nconst overrides = (sch.overrides || []).filter((o) => o.date !== date).map((o) => ({ date: o.date, startTime: o.startTime, endTime: o.endTime }))\n  .concat(dayOff ? [{ date, startTime: '00:00', endTime: '00:00' }] : mine);\nconst wasWorking = base.some(([s, e]) => e > af && s < at);\nreturn [{ json: { patch: wasWorking, schedule_id: sch.id, overrides, calendar_ok: !wasWorking,\n  calendar_message: wasWorking ? '' : 'The doctor was not working in that time anyway: calendar unchanged.',\n  calendar_summary: dayOff ? 'whole day off' : 'working only ' + mine.map((m) => m.startTime + '-' + m.endTime).join(', ') } }];"
+      },
+      "notesInFlow": false,
+      "id": "fec2f7b9-22f7-4c74-adf6-600bba6a2a84",
+      "position": [
+        2340,
+        -200
+      ]
+    },
+    {
+      "name": "Change Needed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "448bfb9a-18d7-4b59-aa92-e8b807c61139",
+              "leftValue": "={{ !!($json.patch === true) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "bc1b3f09-cd70-4e29-a6d0-8517b5798bb8",
+      "position": [
+        2600,
+        -200
+      ]
+    },
+    {
+      "name": "Block Time in Cal.com",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ 'https://api.cal.com/v2/schedules/' + $json.schedule_id }}",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "cal-api-version",
+              "value": "2024-06-11"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            },
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $('Plan').first().json.result.calcom_api_key }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ overrides: $json.overrides }) }}",
+        "options": {
+          "timeout": 20000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "f69c9a6a-9d9b-4320-a6b3-dc6b5de63ae9",
+      "position": [
+        2860,
+        -400
+      ]
+    },
+    {
+      "name": "Calendar Done",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// One summary of the calendar step, whichever way it went.\nconst req = $('Request Body').first().json;\nlet out = { calendar_ok: false, calendar_message: 'Calendar not blocked (switched off for this request).' };\nif (req.block_calendar !== false && $('Calendar Plan').isExecuted) {\n  const p = $('Calendar Plan').first().json;\n  out = { calendar_ok: p.calendar_ok, calendar_message: p.calendar_message };\n  if (p.patch && $('Block Time in Cal.com').isExecuted) {\n    const r = $('Block Time in Cal.com').first().json;\n    const ok = r.statusCode >= 200 && r.statusCode < 300 && (r.body?.status ?? 'success') === 'success';\n    out = { calendar_ok: ok, calendar_message: ok ? 'Calendar blocked (' + p.calendar_summary + '). Nobody new can book this time.'\n      : 'The booking calendar did not accept the block (status ' + r.statusCode + '). Block the time there by hand.' };\n  }\n}\nreturn [{ json: out }];"
+      },
+      "notesInFlow": false,
+      "id": "ad0669ab-60e7-404d-a22b-7362c2c9110f",
+      "position": [
+        3120,
+        0
+      ]
+    },
+    {
+      "name": "Any Patients?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "9a11d60c-a1f4-4f4f-a824-4cb046769c20",
+              "leftValue": "={{ !!(($('Plan').first().json.result.items || []).length > 0) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "6ab40896-e8d9-499b-a489-ad83a2716f88",
+      "position": [
+        3380,
+        0
+      ]
+    },
+    {
+      "name": "Split Appointments",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return ($('Plan').first().json.result.items || []).map((i) => ({ json: i }));"
+      },
+      "notesInFlow": false,
+      "id": "000f8d36-0afa-49de-ad0e-002a2ba3e3b9",
+      "position": [
+        3640,
+        -200
+      ]
+    },
+    {
+      "name": "Cancel in Cal.com",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://api.cal.com/v2/bookings/' + encodeURIComponent($json.booking_uid) + '/cancel' }}",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "cal-api-version",
+              "value": "2024-08-13"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            },
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $json.calcom_api_key }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ cancellationReason: \"The doctor is not available (urgent). The clinic will help you rebook.\" }) }}",
+        "options": {
+          "timeout": 20000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "ee99c7cd-baea-4385-a480-b8bc79ce9e87",
+      "position": [
+        3900,
+        -200
+      ]
+    },
+    {
+      "name": "Cancel Outcome",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Cal.com answered (any status) or the request failed. \"Already cancelled\" counts as done.\nconst it = $('Split Appointments').item.json;\nconst r = $json;\nconst body = r.body || {};\nconst text = JSON.stringify(body).toLowerCase();\nconst ok = (r.statusCode >= 200 && r.statusCode < 300 && (body.status ?? 'success') === 'success') || /already (been )?cancel/.test(text);\nreturn { json: { clinic_id: it.clinic_id, appointment_id: it.appointment_id, calcom_ok: ok,\n                 calcom_error: ok ? null : String(r.statusCode ?? r.error?.message ?? 'no answer') + ' ' + text.slice(0, 200) } };"
+      },
+      "notesInFlow": false,
+      "id": "4b0607fe-086b-49da-a14b-9968c8e9f345",
+      "position": [
+        4160,
+        -200
+      ]
+    },
+    {
+      "name": "Record Result",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_doctor_away_result($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json) ] }}"
+        }
+      },
+      "id": "f1f03205-da3e-4a5d-a42c-c1088e302441",
+      "position": [
+        4420,
+        -200
+      ]
+    },
+    {
+      "name": "Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// The answer for the front desk: what happened to each patient and who must be called.\nconst plan = { ...($('Plan').first().json.result || {}) };\ndelete plan.items; delete plan.calcom_api_key;\nconst cal = $('Calendar Done').first().json;\nconst byId = Object.fromEntries((plan.appointments || []).map((a) => [String(a.appointment_id), a]));\nconst results = $('Record Result').isExecuted ? $('Record Result').all().map((x) => x.json.result || {}) : [];\nconst appointments = results.map((r) => {\n  const a = byId[String(r.appointment_id)] || {};\n  return { appointment_id: r.appointment_id, time: a.time, patient: a.patient, phone: a.phone, outcome: r.outcome || 'error',\n           whatsapp: r.send === true, message: r.message || r.error || '', call_them: r.send !== true };\n});\nreturn [{ json: { ok: true, mode: 'apply', label: plan.label, doctor: plan.doctor, date: plan.date, from: plan.from, to: plan.to,\n  count: plan.count, ...cal, appointments, to_call: appointments.filter((a) => a.call_them).length,\n  message: plan.count ? appointments.filter((a) => a.outcome === 'cancelled').length + ' of ' + plan.count + ' cancelled.' : plan.message } }];"
+      },
+      "notesInFlow": false,
+      "id": "941391b7-f254-41db-a385-93e6bb77bf1c",
+      "position": [
+        4680,
+        0
+      ]
+    },
+    {
+      "name": "Respond Summary",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "c4a1be94-db85-4ffd-ad80-3bbbda41582c",
+      "position": [
+        4940,
+        0
+      ]
+    },
+    {
+      "name": "Send WhatsApp?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "bb7c4832-8d36-48bd-a8b6-21cc210b0a38",
+              "leftValue": "={{ !!($json.result.send === true) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "2d0f76d0-fadf-4246-a2c8-643fb0e0e968",
+      "position": [
+        4680,
+        -400
+      ]
+    },
+    {
+      "name": "Engine Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return { json: { ...$json.result.engine } };"
+      },
+      "notesInFlow": false,
+      "id": "bce05d90-9953-401d-ad43-bec9eec6a243",
+      "position": [
+        4940,
+        -400
+      ]
+    },
+    {
+      "name": "Send via Message Engine",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__WF_WA-02__"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "e2cbd152-29c9-4fa6-a2b7-e003e4aef4f9",
+      "position": [
+        5200,
+        -400
+      ]
+    },
+    {
+      "name": "No WhatsApp (front desk calls them)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "parameters": {},
+      "id": "41f89593-3046-4a3a-ab06-2b2b4b53fdba",
+      "position": [
+        4940,
+        -600
+      ]
+    }
+  ],
+  "connections": {
+    "Front Desk: Doctor Away": {
+      "main": [
+        [
+          {
+            "node": "Extract Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Request": {
+      "main": [
+        [
+          {
+            "node": "Verify Desk Token",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Desk Token": {
+      "main": [
+        [
+          {
+            "node": "Token Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Token Valid?": {
+      "main": [
+        [
+          {
+            "node": "Request Body",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject (401)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Request Body": {
+      "main": [
+        [
+          {
+            "node": "Plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan": {
+      "main": [
+        [
+          {
+            "node": "Apply?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply?": {
+      "main": [
+        [
+          {
+            "node": "Block Calendar?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Preview Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preview Answer": {
+      "main": [
+        [
+          {
+            "node": "Respond Preview",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Block Calendar?": {
+      "main": [
+        [
+          {
+            "node": "Read Working Hours",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Calendar Done",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Working Hours": {
+      "main": [
+        [
+          {
+            "node": "Calendar Plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calendar Plan": {
+      "main": [
+        [
+          {
+            "node": "Change Needed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Change Needed?": {
+      "main": [
+        [
+          {
+            "node": "Block Time in Cal.com",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Calendar Done",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Block Time in Cal.com": {
+      "main": [
+        [
+          {
+            "node": "Calendar Done",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calendar Done": {
+      "main": [
+        [
+          {
+            "node": "Any Patients?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any Patients?": {
+      "main": [
+        [
+          {
+            "node": "Split Appointments",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Appointments": {
+      "main": [
+        [
+          {
+            "node": "Cancel in Cal.com",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cancel in Cal.com": {
+      "main": [
+        [
+          {
+            "node": "Cancel Outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cancel Outcome": {
+      "main": [
+        [
+          {
+            "node": "Record Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Result": {
+      "main": [
+        [
+          {
+            "node": "Summary",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send WhatsApp?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Summary": {
+      "main": [
+        [
+          {
+            "node": "Respond Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send WhatsApp?": {
+      "main": [
+        [
+          {
+            "node": "Engine Input",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No WhatsApp (front desk calls them)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Engine Input": {
+      "main": [
+        [
+          {
+            "node": "Send via Message Engine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": false,
+    "saveDataSuccessExecution": "none",
+    "errorWorkflow": "__WF_WA-04__"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "clinicAutomationKey": "WA-24",
+    "folder": "01 - APPOINTMENT AUTOMATION"
+  }
+}

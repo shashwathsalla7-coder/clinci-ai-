@@ -1,0 +1,581 @@
+{
+  "updatedAt": "2026-10-27T16:28:17.339Z",
+  "createdAt": "2026-10-25T23:40:21.117Z",
+  "id": "WA41VoiceCalAll1",
+  "name": "WA-41 Voice Calendar (all clinics)",
+  "description": null,
+  "active": false,
+  "isArchived": false,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "wa/voice/calendar",
+        "responseMode": "responseNode",
+        "options": {},
+        "authentication": "headerAuth"
+      },
+      "id": "0992da90-324a-4b96-a74f-77eb4c4c395c",
+      "name": "Webhook — Multi-Doctor Calendar",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -560,
+        16
+      ],
+      "webhookId": "c79006dd-8221-4adf-892d-03e3100a3c7e",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "VoiceHookSecret1",
+          "name": "Voice webhook secret"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// MULTI_CLINIC (2026-12-03): this clinic's doctors, Priya's own lines and the calendar key come from the database\n// (Load Clinic -> wa.fn_voice_clinic). Nothing about one clinic is written in this code any more.\nlet CLINIC = $('Load Clinic').first().json.result;\nif (typeof CLINIC === 'string') { try { CLINIC = JSON.parse(CLINIC); } catch (e) { CLINIC = null; } }\nif (!CLINIC || CLINIC.ok !== true) {\n  return [{ json: { ok: false, error: (CLINIC && CLINIC.error) || 'CLINIC_NOT_FOUND', httpStatus: 400,\n    message: (CLINIC && CLINIC.message) || 'This clinic is not set up for calls. Say sorry and that the clinic team will call them back.' } }];\n}\nconst WEBHOOK_ITEM = $('Webhook — Multi-Doctor Calendar').first().json;\n// ============================================\n// MULTI-DOCTOR CAL.COM ROUTER\n// Doctors: Dr Ravi and Dr Ram\n// Handles common action-name variations\n// ============================================\n\n// 1. Read data from the Webhook\nconst root = WEBHOOK_ITEM ?? {};\n\nconst asObject = (value) =>\n  value &&\n  typeof value === \"object\" &&\n  !Array.isArray(value)\n    ? value\n    : {};\n\nconst p = {\n  ...root,\n  ...asObject(root.query),\n  ...asObject(root.body)\n};\n\n// Remove Webhook wrapper fields\ndelete p.headers;\ndelete p.params;\ndelete p.query;\ndelete p.body;\n\n// 2. Normalize the doctor's name\nconst rawDoctorId = String(p.doctor_id ?? \"\")\n  .trim()\n  .toLowerCase();\n\nconst doctorId = rawDoctorId\n  .replace(/^(?:dr\\.?|doctor)\\s*/, \"\")\n  .replace(/[^a-z0-9_]/g, \"\");\n\n// 3. Normalize the incoming action\nconst rawAction = String(p.action ?? \"\")\n  .trim()\n  .toLowerCase()\n  .replace(/[^a-z]+/g, \"_\")\n  .replace(/^_+|_+$/g, \"\");\n\n// 4. Recognize common action names\nconst availabilityAliases = [\n  \"check_availability\",\n  \"doctor_availability\",\n  \"availability\",\n  \"check_doctor_availability\",\n  \"get_availability\",\n  \"availability_check\",\n  \"check_slots\",\n  \"find_available_slots\",\n  \"get_available_slots\",\n  \"slot_availability\"\n];\n\nconst bookingAliases = [\n  \"book_appointment\",\n  \"appointment_booking\",\n  \"booking\",\n  \"create_booking\",\n  \"create_appointment\",\n  \"schedule_appointment\",\n  \"appointment_book\",\n  \"confirm_booking\"\n];\n\n// AGENT_LINES: the clinic's own voice-agent numbers. On an outbound call the patient is to_number.\nconst AGENT_LINES = (CLINIC.agent_lines || []).map(String);\nconst digitsOf = (x) => String(x ?? \"\").replace(/[^0-9]/g, \"\");\nconst isAgentLine = (x) => { const d = digitsOf(x); return d !== \"\" && AGENT_LINES.some((a) => d === a || d === a.slice(2)); };\nconst patientLine = (r) => isAgentLine(r.from_number) ? (isAgentLine(r.to_number) ? \"\" : String(r.to_number ?? \"\")) : String(r.from_number ?? \"\");\nlet action = \"\";\n// CALLER_INFO (2026-11-23): who is calling? Answered from the clinic database, no doctor needed.\nconst callerAliases = [\"caller_info\", \"lookup_caller\", \"caller_lookup\", \"get_caller\", \"find_caller\", \"patient_lookup\", \"get_caller_info\"];\nif (callerAliases.includes(rawAction)) {\n  for (const k of Object.keys(p)) { const t = k.trim(); if (t !== k && (p[t] === undefined || p[t] === \"\")) p[t] = p[k]; }\n  const ph = [patientLine(p), p.caller_phone, p.patient_phone, p.phone, p.phone_number, p.mobile].map((x) => String(x ?? \"\").trim()).find((x) => x) || \"\";\n  return [{ json: { ok: true, action: \"caller_info\", caller_phone: ph, clinic_slug: CLINIC.clinic_slug } }];\n}\n\nif (availabilityAliases.includes(rawAction)) {\n  action = \"check_availability\";\n} else if (bookingAliases.includes(rawAction)) {\n  action = \"book_appointment\";\n}\n\n// 5. Map the doctors to their actual numeric event type IDs\nconst doctors = CLINIC.doctors || {};   // this clinic's active doctors (db)\n\n// 6. Validate doctor\nconst doctor = doctors[doctorId];\n\nif (!doctor) {\n  return [{\n    json: {\n      ok: false,\n      error: \"INVALID_DOCTOR\",\n      message: \"Please select \" + Object.values(doctors).map((d) => d.doctor_name).join(\" or \") + \".\",\n      received_doctor_id: rawDoctorId,\n      valid_doctors: Object.keys(doctors)\n    }\n  }];\n}\n\n// 7. Validate action\nif (!action) {\n  return [{\n    json: {\n      ok: false,\n      error: \"INVALID_ACTION\",\n      message:\n        \"Use check_availability to check slots, or book_appointment to book.\",\n      received_action: rawAction,\n      valid_actions: [\n        \"check_availability\",\n        \"book_appointment\"\n      ]\n    }\n  }];\n}\n\n// 8. Validate date range for availability\nif (action === \"check_availability\") {\n  const start = String(p.start ?? \"\").trim();\n  const end = String(p.end ?? \"\").trim();\n\n  if (!start || !end) {\n    return [{\n      json: {\n        ok: false,\n        error: \"MISSING_DATE_RANGE\",\n        message:\n          \"Availability requires start and end timestamps.\"\n      }\n    }];\n  }\n\n  const startDate = new Date(start);\n  const endDate = new Date(end);\n\n  if (\n    Number.isNaN(startDate.getTime()) ||\n    Number.isNaN(endDate.getTime()) ||\n    startDate >= endDate\n  ) {\n    return [{\n      json: {\n        ok: false,\n        error: \"INVALID_DATE_RANGE\",\n        message:\n          \"Provide valid timestamps with end after start.\"\n      }\n    }];\n  }\n}\n\n// 9. Validate booking details\nif (action === \"book_appointment\") {\n  const slotStartTime =\n    String(p.slot_start_time ?? \"\").trim();\n\n  const patientName =\n    String(p.patient_name ?? \"\").trim();\n\n  const patientEmail =\n    String(p.patient_email ?? \"\").trim();\n\n  const emailRequired = doctor.email_required === true;   // per doctor (db/012)\n  if (!slotStartTime || !patientName || (emailRequired && !patientEmail)) {\n    return [{\n      json: {\n        ok: false,\n        error: \"MISSING_BOOKING_DETAILS\",\n        message: emailRequired\n          ? \"Booking requires slot_start_time, patient_name, and patient_email.\"\n          : \"Booking requires slot_start_time and patient_name (email is not needed for this doctor).\"\n      }\n    }];\n  }\n\n  if (Number.isNaN(new Date(slotStartTime).getTime())) {\n    return [{\n      json: {\n        ok: false,\n        error: \"INVALID_SLOT_TIME\",\n        message: \"The selected appointment time is invalid.\"\n      }\n    }];\n  }\n\n  if (patientEmail && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(patientEmail)) {\n    return [{\n      json: {\n        ok: false,\n        error: \"INVALID_EMAIL\",\n        message: \"Provide a valid patient email address.\"\n      }\n    }];\n  }\n}\n\n\n// MAX_DAYS_AHEAD (2026-12-01, audit #29): same limit as the WhatsApp assistant\nconst MAX_DAYS_AHEAD = 60;\nconst istDay = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);\nconst lastBookableDay = istDay(new Date(Date.now() + MAX_DAYS_AHEAD * 864e5));\nconst lastBookableWords = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(Date.now() + MAX_DAYS_AHEAD * 864e5));\nconst tooFarMsg = 'Not booked: the clinic takes bookings only ' + MAX_DAYS_AHEAD + ' days ahead. The last date that can be booked is ' + lastBookableWords + '. Say sorry, and offer that date or an earlier one, or ask the caller to call again closer to the time.';\nif (action === \"book_appointment\" && istDay(new Date(String(p.slot_start_time))) > lastBookableDay) {\n  return [{ json: { ok: false, error: \"TOO_FAR_AHEAD\", latest_date: lastBookableDay, message: tooFarMsg } }];\n}\nif (action === \"check_availability\") {\n  if (istDay(new Date(String(p.start))) > lastBookableDay) {\n    return [{ json: { ok: false, error: \"TOO_FAR_AHEAD\", latest_date: lastBookableDay, message: tooFarMsg.replace('Not booked: t', 'T') } }];\n  }\n  if (istDay(new Date(String(p.end))) > lastBookableDay) p.end = lastBookableDay + \"T23:59:00+05:30\";\n}\n\n// 9b. PHONE + WHATSAPP PERMISSION (added 2026-11-14 for the clinic WhatsApp automation)\n// The caller's number lets the clinic system send the WhatsApp confirmation + reminders.\n// Required for booking (see 9c); whatsapp_consent decides whether WhatsApp messages are sent.\n// Parameter names typed with stray spaces in the voice-agent setup (e.g. \" whatsapp_consent\") still count.\nfor (const k of Object.keys(p)) { const t = k.trim(); if (t !== k && (p[t] === undefined || p[t] === \"\")) p[t] = p[k]; }\nconst firstFilled = (...xs) => xs.map((x) => String(x ?? \"\").trim()).find((x) => x !== \"\") ?? \"\";\n// OmniDimension sends the caller's number as from_number on every call: used when the agent did not ask.\nconst rawPhone = firstFilled(p.patient_phone, p.phone, p.phone_number, p.caller_phone, p.mobile, patientLine(p));\n// a number the agent typed that is really the clinic line does not count\nconst rawPhoneOk = isAgentLine(rawPhone) ? patientLine(p) : rawPhone;\nlet phoneDigits = rawPhoneOk.replace(/[^0-9]/g, \"\");\nif (phoneDigits.length === 11 && phoneDigits.startsWith(\"0\")) phoneDigits = phoneDigits.slice(1);\nconst patientPhone =\n  phoneDigits.length === 10 ? \"+91\" + phoneDigits :\n  phoneDigits.length >= 11 && phoneDigits.length <= 15 ? \"+\" + phoneDigits : \"\";\nconst consentRaw = String(p.whatsapp_consent ?? p.whatsapp ?? p.consent ?? \"\").trim().toLowerCase();\n// CALLER_WORDS_ONLY: true/false/1/0 are what an agent fills in by default, so they do not count as an answer.\nconst YES = [\"yes\", \"y\", \"ok\", \"okay\", \"haan\", \"ha\", \"han\", \"avunu\", \"aunu\", \"sare\", \"sure\", \"pampandi\", \"pampu\"];\nconst NO = [\"no\", \"n\", \"vaddu\", \"nahi\", \"nako\", \"ledu\", \"nope\"];\nconst whatsappConsent = YES.includes(consentRaw);\nconst whatsappAnswered = whatsappConsent || NO.includes(consentRaw);\n\n// 9c. Phone number is REQUIRED for booking (email stays required too)\nif (action === \"book_appointment\" && !patientPhone) {\n  return [{\n    json: {\n      ok: false,\n      error: rawPhone ? \"INVALID_PHONE\" : \"MISSING_PHONE\",\n      message: rawPhone\n        ? \"The phone number looks wrong. Ask the caller for their 10-digit mobile number.\"\n        : \"Booking requires patient_phone. Ask the caller for their mobile number.\"\n    }\n  }];\n}\n\n// 9d. The WhatsApp question must be answered before booking (the clinic needs the caller's permission)\nif (action === \"book_appointment\" && !whatsappAnswered) {\n  return [{\n    json: {\n      ok: false,\n      error: \"MISSING_WHATSAPP_ANSWER\",\n      message: \"Not booked yet. You have not asked the WhatsApp question yet. Ask the caller now: 'Can we send your appointment details and reminders on WhatsApp?' Then call book_appointment again with whatsapp_consent set to the caller's answer as the word yes or no (not true/false).\"\n    }\n  }];\n}\n\n// 10. Return normalized data to downstream nodes\nreturn [{\n  json: {\n    ...p,\n    ok: true,\n    action,\n    original_action: rawAction,\n    doctor_id: doctorId,\n    doctor_name: doctor.doctor_name,\n    eventTypeId: doctor.eventTypeId,\n    calcom_whatsapp_field: doctor.whatsapp_field !== false,\n    clinic_slug: CLINIC.clinic_slug,\n    timeZone: p.timeZone || \"Asia/Kolkata\",\n    query_end: action === \"check_availability\" ? new Date(Math.min(Math.max(new Date(p.end).getTime(), new Date(p.start).getTime() + 7 * 864e5), new Date(lastBookableDay + \"T23:59:00+05:30\").getTime())).toISOString() : undefined,\n    patient_phone_e164: patientPhone,\n    whatsapp_consent_bool: whatsappConsent && patientPhone !== \"\",\n    whatsapp_answered: whatsappAnswered\n  }\n}];"
+      },
+      "id": "81da7b52-cd5c-46da-9277-c40c8287efe0",
+      "name": "Validate & Route",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -336,
+        16
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.ok ? $json.action : 'invalid' }}",
+                    "rightValue": "check_availability",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "a68d0216-0ac3-427b-a085-e81629cf00e3"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "check_availability"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.ok ? $json.action : 'invalid' }}",
+                    "rightValue": "book_appointment",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "c322206e-0961-4d57-82ba-29c680a3e0b5"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "book_appointment"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.ok ? $json.action : 'invalid' }}",
+                    "rightValue": "invalid",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "f5048f4c-a25f-4697-a6f4-3ee495951543"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "invalid"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "45e2eae1-4963-4eda-93c7-39815dc2e3f1",
+      "name": "Route — Action and Doctor",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        -112,
+        -48
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "77bc5c3e-17bc-45e5-ba3e-5a6fba7423b4",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        336,
+        -32
+      ]
+    },
+    {
+      "id": "explain-result-0001",
+      "name": "Explain Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        116,
+        148
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Turns Cal.com's raw answer into something a voice agent can't misread.\nconst req = $('Keep Request').first().json;   // AWAY_FILTER: may be a blocked booking turned into an availability check\n// DOCTOR_NEWS (2026-11-25): running late / away / closed, set by the front desk on the dashboard\nlet news = null;\ntry { const r = $('Doctor News').first().json.result; news = (typeof r === 'string' ? JSON.parse(r) : r) || null; } catch (e) { news = null; }\nconst newsText = news && news.text ? String(news.text) : '';\nconst withNews = (out) => {\n  if (!newsText || !out || !out.json) return out;\n  out.json.doctor_news = newsText;\n  if (news.late_minutes) out.json.doctor_late_minutes = news.late_minutes;\n  out.json.message = 'Doctor news from the clinic, tell the caller first: ' + newsText\n    + (news.late_minutes ? ' The doctor is still seeing patients, so booking is fine; just mention the delay.' : '') + ' ' + (out.json.message || '');\n  return out;\n};\nconst res = $json || {};\nconst tz = req.timeZone || 'Asia/Kolkata';\nconst fmtDay = (iso) => new Intl.DateTimeFormat('en-IN', { timeZone: tz, weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(iso));\nconst fmtTime = (iso) => new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso));\nconst localDate = (iso) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));\n\n// Cal.com refused or did not answer\nif (res.error || (res.status && res.status !== 'success')) {\n  const e = res.error || {};\n  // Cal.com's own sentence is often wrapped: '400 - {\"error\":{\"message\":\"...\"}}' -> keep only the sentence\n  let raw = String(e.description || e.message || res.message || 'The booking calendar did not answer.');\n  const flat = raw.split(String.fromCharCode(92)).join('');          // drop JSON escaping backslashes\n  const inner = flat.match(/\"error\":\\s*\\{[^}]*?\"message\":\\s*\"([^\"]+)\"/);\n  if (inner) raw = inner[1];\n  const reason = raw.replace(/^[0-9]{3}\\s*-\\s*/, '').slice(0, 300);\n  return { json: { ok: false, action: req.action, doctor_id: req.doctor_id, doctor_name: req.doctor_name, error: 'CALENDAR_ERROR', reason,\n    message: (req.action === 'book_appointment' ? 'The appointment was NOT booked. ' : 'Could not read the free times. ') + 'Reason: ' + reason } };\n}\n\nif (req.action === 'check_availability') {\n  const from = new Date(req.start).getTime(), to = new Date(req.end).getTime();\n  const all = [];\n  for (const [, list] of Object.entries((res.data && typeof res.data === 'object') ? res.data : {})) {\n    for (const s of (Array.isArray(list) ? list : [])) if (s && s.start) all.push(s.start);\n  }\n  all.sort((a, b) => new Date(a) - new Date(b));\n  // AWAY_FILTER (2026-11-27): never offer a time inside the doctor's away hours\n  const awayW = (news && Array.isArray(news.away_windows)) ? news.away_windows.map((x) => [new Date(x.start).getTime(), new Date(x.end).getTime()]) : [];\n  if (awayW.length) { const keep = all.filter((s) => { const t = new Date(s).getTime(); return !awayW.some(([a, b]) => t >= a && t < b); }); all.length = 0; all.push(...keep); }\n  const inWindow = all.filter((s) => { const t = new Date(s).getTime(); return t >= from && t < to; });\n  const group = (list, maxDays, maxPerDay) => {\n    const out = [];\n    for (const s of list) {\n      const d = localDate(s); let g = out.find((x) => x.date === d);\n      if (!g) { if (out.length >= maxDays) break; g = { date: d, day: fmtDay(s), times: [], slot_start_times: [] }; out.push(g); }\n      if (g.times.length < maxPerDay) { g.times.push(fmtTime(s)); g.slot_start_times.push(s); }\n    }\n    return out;\n  };\n  const asked = group(inWindow, 7, 40);\n  const next = inWindow.length ? [] : group(all.filter((s) => new Date(s).getTime() >= to), 3, 6);\n  let message;\n  if (asked.length) {\n    message = req.doctor_name + ' is free at these times: ' + asked.map((g) => g.day + ': ' + g.times.join(', ')).join('; ')\n      + '. Offer a few of them. To book, send the matching value from slot_start_times as slot_start_time.';\n  } else if (next.length) {\n    message = 'The answer arrived: ' + req.doctor_name + ' has NO free time in the time asked for (the clinic may be closed then, for example on Sunday). '\n      + 'The next free times are: ' + next.map((g) => g.day + ': ' + g.times.join(', ')).join('; ') + '. Offer these instead.';\n  } else {\n    message = 'The answer arrived: ' + req.doctor_name + ' has no free time in the next 7 days. Offer to take a message for the clinic.';\n  }\n  // OFFER_TWO (2026-11-23): lead with just two times so the call stays short.\n  const pool = (asked.length ? asked : next).flatMap((g) => g.slot_start_times.map((s, i) => ({ s, label: g.day + ' at ' + g.times[i] })));\n  const offer = pool.slice(0, 2);\n  if (offer.length) message = 'Offer the caller just these two: ' + offer.map((o) => o.label).join(' or ') + '. If neither suits, offer others from the list. ' + message;\n  if (req.away_blocked_slot) message = 'NOT booked: the doctor is not available at the time asked (the clinic marked them away). ' + message;\n  return withNews({ json: { ok: true, action: 'check_availability', doctor_id: req.doctor_id, doctor_name: req.doctor_name, time_zone: tz,\n    offer_two: offer.map((o) => ({ label: o.label, slot_start_time: o.s })),\n    free_in_requested_time: asked, next_free_times: next, message, data: res.data ?? {}, status: res.status ?? 'success' } });\n}\n\nif (req.action === 'book_appointment') {\n  const b = res.data || {};\n  const start = b.start || req.slot_start_time;\n  return withNews({ json: { ok: true, action: 'book_appointment', booked: true, doctor_id: req.doctor_id, doctor_name: req.doctor_name,\n    booking_uid: b.uid || null, day: start ? fmtDay(start) : null, time: start ? fmtTime(start) : null,\n    whatsapp_confirmation: req.whatsapp_consent_bool ? 'will be sent to ' + req.patient_phone_e164 : 'not requested',\n    message: 'Booked: ' + req.doctor_name + ' on ' + (start ? fmtDay(start) + ' at ' + fmtTime(start) : 'the chosen time') + '. Tell the caller it is confirmed'\n      + (req.whatsapp_consent_bool ? ' and that the details will come on WhatsApp.' : '.'),\n    data: res.data ?? {}, status: res.status ?? 'success' } });\n}\nreturn { json: { ...res, ok: true } };\n"
+      }
+    },
+    {
+      "id": "175b1fce-dc2c-4d93-a3b1-dbd0495ebcf7",
+      "name": "Caller Info?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -116,
+        16
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "abc31e44-cb50-4607-b222-044a33b240e7",
+              "leftValue": "={{ $json.action === 'caller_info' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "0729ad70-b181-4809-946c-d6f151aecdb9",
+      "name": "Look Up Caller",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        104,
+        -244
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "a5ewCFSaKx5iFavw",
+          "name": "WA Postgres (whatsapp_automation)."
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_voice_caller_info_live($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ clinic_slug: $json.clinic_slug, phone: $json.caller_phone }) ] }}"
+        }
+      }
+    },
+    {
+      "id": "df9a4b70-ee66-4f49-867c-9544690b5c05",
+      "name": "Explain Caller",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        324,
+        -244
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const r = $input.first().json.result || {};\nreturn [{ json: { action: 'caller_info', ...r } }];"
+      }
+    },
+    {
+      "id": "23c878dc-c810-4c61-a03d-014a44894f43",
+      "name": "Doctor News",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -152,
+        152
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "a5ewCFSaKx5iFavw",
+          "name": "WA Postgres (whatsapp_automation)."
+        }
+      },
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_voice_doctor_status($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ clinic_slug: $json.clinic_slug, doctor_id: $json.doctor_id, start: $json.start || $json.slot_start_time || '' }) ] }}"
+        }
+      }
+    },
+    {
+      "id": "ba21a65c-c70b-4408-a5b2-d8d03461b8fc",
+      "name": "Keep Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        8,
+        152
+      ],
+      "parameters": {
+        "jsCode": "// AWAY_FILTER (2026-11-27): the news step only reads; a booking inside the doctor's away hours becomes an\n// availability check for that day (nothing is booked, Priya gets real times to offer).\nconst req = { ...$('Validate & Route').first().json };\nlet news = null;\ntry { const r = $('Doctor News').first().json.result; news = (typeof r === 'string' ? JSON.parse(r) : r) || null; } catch (e) { news = null; }\nconst wins = (news && Array.isArray(news.away_windows)) ? news.away_windows : [];\nif (req.action === 'book_appointment' && req.slot_start_time && wins.length) {\n  const t = new Date(req.slot_start_time).getTime();\n  if (wins.some((x) => t >= new Date(x.start).getTime() && t < new Date(x.end).getTime())) {\n    const day = String(req.slot_start_time).slice(0, 10);\n    req.away_blocked_slot = req.slot_start_time;\n    req.action = 'check_availability';\n    req.start = day + 'T00:00:00+05:30';\n    req.end = day + 'T23:59:00+05:30';\n    req.query_end = req.end;\n  }\n}\nreturn [{ json: req }];"
+      }
+    },
+    {
+      "parameters": {
+        "url": "https://api.cal.com/v2/slots",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "eventTypeId",
+              "value": "={{ $json.eventTypeId }}"
+            },
+            {
+              "name": "start",
+              "value": "={{ $json.start }}"
+            },
+            {
+              "name": "end",
+              "value": "={{ $json.query_end || $json.end }}"
+            },
+            {
+              "name": "timeZone",
+              "value": "={{ $json.timeZone }}"
+            },
+            {
+              "name": "format",
+              "value": "range"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json"
+            },
+            {
+              "name": "cal-api-version",
+              "value": "2024-09-04"
+            },
+            {
+              "name": "Authorization",
+              "value": "={{ $('Load Clinic').first().json.result.auth || '' }}"
+            }
+          ]
+        },
+        "options": {
+          "response": {}
+        },
+        "authentication": "none"
+      },
+      "id": "b8ab889e-1a67-4dd5-bbe5-8e3d2580def3",
+      "name": "Availability",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        112,
+        -176
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.cal.com/v2/bookings",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "cal-api-version",
+              "value": "2024-08-13"
+            },
+            {
+              "name": "Authorization",
+              "value": "={{ $('Load Clinic').first().json.result.auth || '' }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { start: $json.slot_start_time, eventTypeId: $json.eventTypeId, attendee: { name: $json.patient_name, ...($json.patient_email ? { email: $json.patient_email } : {}), timeZone: $json.timeZone, ...($json.patient_phone_e164 ? { phoneNumber: $json.patient_phone_e164 } : {}) }, ...($json.patient_phone_e164 && $json.calcom_whatsapp_field !== false ? { bookingFieldsResponses: { attendeePhoneNumber: $json.patient_phone_e164, ...($json.whatsapp_answered ? { whatsapp_consent: $json.whatsapp_consent_bool === true } : {}) } } : {}), metadata: { source: \"voice_agent\" } } }}",
+        "options": {
+          "response": {}
+        },
+        "authentication": "none"
+      },
+      "id": "e8995b9d-9936-4ee3-a180-abe57e3d0862",
+      "name": "Book",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        112,
+        344
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "af39f0f7-e039-49c3-b5c2-208c3f7f1b17",
+      "name": "Load Clinic",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -450,
+        196
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "a5ewCFSaKx5iFavw",
+          "name": "WA Postgres (whatsapp_automation)."
+        }
+      },
+      "alwaysOutputData": true,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_voice_clinic($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ clinic_slug: String((($json.body || {}).clinic_slug ?? ($json.query || {}).clinic_slug) ?? '').trim(), doctor: String((($json.body || {}).doctor_id ?? ($json.body || {}).doctor ?? ($json.query || {}).doctor_id) ?? '') }) ] }}"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook — Multi-Doctor Calendar": {
+      "main": [
+        [
+          {
+            "node": "Load Clinic",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate & Route": {
+      "main": [
+        [
+          {
+            "node": "Caller Info?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route — Action and Doctor": {
+      "main": [
+        [
+          {
+            "node": "Availability",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Book",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Explain Result": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Caller Info?": {
+      "main": [
+        [
+          {
+            "node": "Look Up Caller",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Doctor News",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Look Up Caller": {
+      "main": [
+        [
+          {
+            "node": "Explain Caller",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Explain Caller": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Doctor News": {
+      "main": [
+        [
+          {
+            "node": "Keep Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keep Request": {
+      "main": [
+        [
+          {
+            "node": "Route — Action and Doctor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Availability": {
+      "main": [
+        [
+          {
+            "node": "Explain Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Book": {
+      "main": [
+        [
+          {
+            "node": "Explain Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Clinic": {
+      "main": [
+        [
+          {
+            "node": "Validate & Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all"
+  },
+  "staticData": null,
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "nodeGroups": [],
+  "pinData": {},
+  "versionId": "1aa8d1dc-e424-4fbb-8e45-990b209710c2",
+  "versionCounter": 77,
+  "triggerCount": 1,
+  "sourceWorkflowId": null,
+  "tags": [],
+  "versionMetadata": {
+    "name": null,
+    "description": null
+  }
+}

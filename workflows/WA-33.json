@@ -1,0 +1,248 @@
+{
+  "id": "WA33EscDone00001",
+  "name": "WA-33 Staff: Escalation Done",
+  "active": false,
+  "nodes": [
+    {
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## WA-33 Staff: Escalation Done\nDashboard \"Done\" button on the \"Needs a person\" list.\n`POST /webhook/wa/staff/escalation-done`, header `Authorization: Bearer <desk token>`, body `{ \"escalation_id\": 123, \"actor\": \"Dashboard: reception\" }`.\nclinic_id comes from the verified token, never from the body. Calls wa.fn_resolve_escalation (db/011).",
+        "width": 560,
+        "height": 280
+      },
+      "id": "70e58c92-11a7-491c-a8ca-417b9fea4ff5",
+      "position": [
+        0,
+        -400
+      ]
+    },
+    {
+      "name": "Staff: Escalation Done",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "75d30e72-e878-4596-95d5-2ada1c5d45cb",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "wa/staff/escalation-done",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "2e55b9ef-0b65-4f4b-bcbb-d4e346c0b6ea",
+      "position": [
+        420,
+        300
+      ]
+    },
+    {
+      "name": "Extract Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const hook = $('Staff: Escalation Done').first().json;\nconst b = hook.body || {};\nreturn [{ json: { signature: (hook.headers || {})['authorization'] || '',\n  request: { escalation_id: String(b.escalation_id || ''), actor: String(b.actor || 'Dashboard').slice(0, 80) } } }];"
+      },
+      "notesInFlow": false,
+      "id": "c1fde633-2232-4df5-9cd5-b06ce009d145",
+      "position": [
+        640,
+        300
+      ]
+    },
+    {
+      "name": "Verify Staff Token",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "a5ewCFSaKx5iFavw",
+          "name": "WA Postgres (whatsapp_automation)."
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_verify_signature($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ source: 'desk', signature: $json.signature }) ] }}"
+        }
+      },
+      "id": "7a47e7af-7412-44db-b7e5-fb79042a2fef",
+      "position": [
+        860,
+        300
+      ]
+    },
+    {
+      "name": "Token Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b77cd4e8-3a49-45d7-a348-928683f62836",
+              "leftValue": "={{ !!($json.result.valid === true) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "35a5fe6a-3120-4aee-b88a-621440985af9",
+      "position": [
+        1080,
+        300
+      ]
+    },
+    {
+      "name": "Reject (401)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ ({ ok: false, error: 'unauthorized' }) }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "ec18083a-b8a1-4d2e-820f-7f51cec23b53",
+      "position": [
+        1300,
+        480
+      ]
+    },
+    {
+      "name": "Mark Done",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "a5ewCFSaKx5iFavw",
+          "name": "WA Postgres (whatsapp_automation)."
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_resolve_escalation($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ ...$('Extract Request').first().json.request, clinic_id: $('Verify Staff Token').first().json.result.clinic_id }) ] }}"
+        }
+      },
+      "id": "71f3d18d-3d02-42e1-b9cf-9f85b754d3d2",
+      "position": [
+        1520,
+        300
+      ]
+    },
+    {
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.result }}",
+        "options": {
+          "responseCode": "={{ $json.result.ok ? 200 : 400 }}"
+        }
+      },
+      "id": "c70eda37-c13e-4ae9-bbc3-9fa6a7aebd6b",
+      "position": [
+        1740,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Staff: Escalation Done": {
+      "main": [
+        [
+          {
+            "node": "Extract Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Request": {
+      "main": [
+        [
+          {
+            "node": "Verify Staff Token",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Staff Token": {
+      "main": [
+        [
+          {
+            "node": "Token Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Token Valid?": {
+      "main": [
+        [
+          {
+            "node": "Mark Done",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject (401)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Done": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": false,
+    "errorWorkflow": "mwXdnjgoUsyeMxLD",
+    "availableInMCP": true
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "clinicAutomationKey": "WA-30",
+    "folder": "03 - FOLLOW-UP AUTOMATION"
+  },
+  "tags": []
+}

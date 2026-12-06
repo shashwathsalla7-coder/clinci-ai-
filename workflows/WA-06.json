@@ -1,0 +1,246 @@
+{
+  "name": "WA-06 Platform Admin API (clinics)",
+  "nodes": [
+    {
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## WA-06 Platform Admin API\nFor YOUR SaaS backend / admin panel only — never for clinics.\n`POST /webhook/wa/platform/clinics`\nHeader `Authorization: Bearer <platform_admin_token>` (in `wa.app_secrets`).\n\nBody `{ \"action\": ..., ... }` — actions:\n- `onboard_clinic` (slug, name, phone, timezone, doctors[], calcom_api_key, staff_alert_email) → returns the clinic's staff token ONCE\n- `register_whatsapp` (after Embedded Signup: waba_id, phone_number_id) → templates copied as DRAFT\n- `add_doctor`, `set_calcom_key`, `rotate_staff_token`, `set_clinic_setting`, `set_clinic_active`, `get_clinic`\n- `authorize_live` (confirm=true, authorized_by) → that clinic may send LIVE\n\nNew clinics start in **DRY_RUN**. Executions are never saved.",
+        "width": 600,
+        "height": 360
+      },
+      "id": "d2fcdffa-9dac-44b9-a918-b6d03f2a1097",
+      "position": [
+        0,
+        -600
+      ]
+    },
+    {
+      "name": "Platform: Clinic Admin",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "74560eea-d5a0-41b6-a76e-374fc90f8234",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "wa/platform/clinics",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "5e69a48d-599a-4134-a99f-b0bf36f342b4",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Extract Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// The admin token arrives in the Authorization header; the body is the action.\nconst hook = $('Platform: Clinic Admin').first().json;\nconst b = (hook.body && typeof hook.body === 'object' && !Array.isArray(hook.body)) ? hook.body : {};\nreturn [{ json: { source: 'platform', signature: (hook.headers || {})['authorization'] || '',\n                  request: { ...b, actor: String(b.actor || 'platform_api').slice(0, 80) } } }];"
+      },
+      "notesInFlow": false,
+      "id": "43610637-7705-4c37-a6a0-e60bf8e9e5ce",
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "name": "Verify Platform Token",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_verify_signature($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ source: 'platform', signature: $json.signature }) ] }}"
+        }
+      },
+      "id": "762057d6-879f-4ef1-af01-9716d5aefdec",
+      "position": [
+        520,
+        0
+      ]
+    },
+    {
+      "name": "Token Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b77cd4e8-3a49-45d7-a348-928683f62836",
+              "leftValue": "={{ !!($json.result.valid === true) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b51ad50e-80f9-487c-aef3-0cb1dd50326f",
+      "position": [
+        780,
+        0
+      ]
+    },
+    {
+      "name": "Reject (401)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ ({ ok: false, error: 'unauthorized' }) }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "9ade7114-60b2-47e0-a962-85bc2f62c604",
+      "position": [
+        1040,
+        200
+      ]
+    },
+    {
+      "name": "Run Platform Action",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_platform_action($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($('Extract Request').first().json.request) ] }}"
+        }
+      },
+      "id": "0fbb1cb9-51f3-4695-a81d-2f58cf4f9c22",
+      "position": [
+        1040,
+        0
+      ]
+    },
+    {
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.result }}",
+        "options": {
+          "responseCode": "={{ $json.result.ok ? 200 : 400 }}"
+        }
+      },
+      "id": "6cb9e126-a56f-4f5a-af70-c535d5900226",
+      "position": [
+        1300,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Platform: Clinic Admin": {
+      "main": [
+        [
+          {
+            "node": "Extract Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Request": {
+      "main": [
+        [
+          {
+            "node": "Verify Platform Token",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Platform Token": {
+      "main": [
+        [
+          {
+            "node": "Token Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Token Valid?": {
+      "main": [
+        [
+          {
+            "node": "Run Platform Action",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject (401)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Platform Action": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "errorWorkflow": "__WF_WA-04__"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "clinicAutomationKey": "WA-06",
+    "folder": "00 - CORE"
+  }
+}

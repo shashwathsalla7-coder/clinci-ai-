@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clinic onboarding</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root { --brand:#0e7c74; --brand-soft:rgba(14,124,116,.10); --paper:#f2f5f4; --surface:#fff; --raised:#f6f8f7; --line:rgba(20,34,31,.12);
+  --ink:#14201d; --ink-2:#3b4744; --ink-3:#5a6663; --good:#1a7a4c; --good-soft:#e7f5ec; --bad:#c42b1f; --bad-soft:#fdecea; --warn-soft:#fdf5e6; color-scheme: light; }
+@media (prefers-color-scheme: dark) { :root { --brand:#5fc2b9; --brand-soft:rgba(95,194,185,.14); --paper:#0a0e0d; --surface:#141a19; --raised:#1a2120;
+  --line:rgba(255,255,255,.10); --ink:#eef3f1; --ink-2:#c4cdca; --ink-3:#9ba6a3; --good:#4cd28a; --good-soft:#123222; --bad:#ff7a70; --bad-soft:#3a1715; --warn-soft:#332611; color-scheme: dark; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 Figtree, system-ui, -apple-system, "Segoe UI", sans-serif; }
+.wrap { max-width: 760px; margin: 0 auto; padding: 20px 16px 120px; }
+header h1 { font-size: 26px; margin: 8px 0 4px; letter-spacing: -.02em; }
+header p { margin: 0; color: var(--ink-2); }
+.steps { display: flex; gap: 6px; flex-wrap: wrap; margin: 18px 0 14px; }
+.steps button { border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); border-radius: 999px; padding: 6px 12px; font: 600 13px Figtree, sans-serif; cursor: pointer; }
+.steps button[aria-current="step"] { background: var(--brand); color: #fff; border-color: transparent; }
+.steps button.done { border-color: color-mix(in srgb, var(--good) 50%, var(--line)); color: var(--good); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 22px; padding: 20px; box-shadow: 0 1px 2px rgba(0,0,0,.04), 0 8px 24px rgba(16,30,27,.05); }
+.card h2 { margin: 0 0 4px; font-size: 21px; letter-spacing: -.01em; }
+.card > p.lead { margin: 0 0 16px; color: var(--ink-2); }
+.f { margin: 0 0 16px; }
+.f label { display: block; font-weight: 600; margin-bottom: 4px; }
+.f .hint { display: block; color: var(--ink-3); font-size: 13.5px; margin: -2px 0 6px; }
+.f input[type=text], .f input[type=tel], .f input[type=email], .f input[type=url], .f input[type=number], .f textarea, .f select {
+  width: 100%; padding: 11px 13px; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); color: var(--ink); font: 16px Figtree, sans-serif; }
+.f textarea { min-height: 76px; resize: vertical; }
+.f input:focus, .f textarea:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 4px var(--brand-soft); }
+.f.req > label::after { content: " *"; color: var(--bad); }
+.f.err input, .f.err textarea { border-color: var(--bad); }
+.f .emsg { color: var(--bad); font-size: 13.5px; margin-top: 4px; }
+.opts { display: flex; flex-wrap: wrap; gap: 8px; }
+.opts label { display: inline-flex; align-items: center; gap: 8px; font-weight: 500; border: 1px solid var(--line); border-radius: 12px; padding: 9px 12px; background: var(--raised); cursor: pointer; margin: 0; }
+.opts input { width: 18px; height: 18px; accent-color: var(--brand); }
+.group { border: 1px solid var(--line); border-radius: 16px; padding: 14px; margin: 0 0 14px; background: var(--raised); }
+.group h3 { margin: 0 0 10px; font-size: 16px; display: flex; justify-content: space-between; align-items: center; }
+.hours { display: grid; grid-template-columns: 110px 1fr; gap: 8px 10px; align-items: center; }
+.hours span { font-weight: 600; font-size: 14.5px; }
+.hours input { width: 100%; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); font: 15px Figtree, sans-serif; }
+.row3 { display: grid; grid-template-columns: 2fr 1fr 2fr; gap: 8px; margin-bottom: 8px; }
+.row3 input, .row2 input { width: 100%; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); font: 15px Figtree, sans-serif; }
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+.built { background: var(--good-soft); border-radius: 14px; padding: 12px 14px; margin: 0 0 16px; }
+.built b { color: var(--good); }
+.built label { display: flex; gap: 10px; align-items: flex-start; font-weight: 500; margin: 8px 0 0; cursor: pointer; }
+.built input { width: 18px; height: 18px; margin-top: 3px; accent-color: var(--good); flex: none; }
+.btn { border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 999px; padding: 11px 20px; font: 600 15px Figtree, sans-serif; cursor: pointer; }
+.btn.primary { background: var(--brand); color: #fff; border-color: transparent; }
+@media (prefers-color-scheme: dark) { .btn.primary, .steps button[aria-current="step"] { color: #06201d; } }
+.btn.small { padding: 6px 12px; font-size: 13.5px; }
+.btn:disabled { opacity: .5; cursor: default; }
+.nav { position: fixed; left: 0; right: 0; bottom: 0; background: color-mix(in srgb, var(--paper) 82%, transparent); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  border-top: 1px solid var(--line); padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }
+.nav .in { max-width: 760px; margin: 0 auto; display: flex; gap: 10px; align-items: center; }
+.nav .saved { color: var(--ink-3); font-size: 13.5px; margin-right: auto; }
+.note { border-radius: 14px; padding: 12px 14px; margin: 0 0 14px; background: var(--warn-soft); }
+.note.good { background: var(--good-soft); } .note.bad { background: var(--bad-soft); }
+.review dt { font-weight: 600; margin-top: 10px; } .review dd { margin: 2px 0 0; color: var(--ink-2); white-space: pre-wrap; }
+:focus-visible { outline: 3px solid color-mix(in srgb, var(--brand) 60%, transparent); outline-offset: 2px; }
+@media (max-width: 560px) { .row3 { grid-template-columns: 1fr; } .hours { grid-template-columns: 90px 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><h1>Clinic onboarding</h1><p id="who">Tell us about your clinic once. We use your answers to set up your AI phone receptionist, WhatsApp messages, WhatsApp chat assistant and dashboard.</p></header>
+  <div id="app"><div class="card">Loading…</div></div>
+</div>
+<div class="nav" id="nav" hidden><div class="in"><span class="saved" id="saved"></span><button class="btn" id="back">Back</button><button class="btn primary" id="next">Next</button></div></div>
+<script src="/onboard.js"></script>
+</body>
+</html>

@@ -1,0 +1,219 @@
+{
+  "name": "WA-08 Template Status Sync",
+  "nodes": [
+    {
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## WA-08 Template Status Sync\nEvery 30 minutes: for each WhatsApp account that still has templates **PENDING** at Meta, read their status from Meta and store it (`wa.fn_sync_templates`).\n\nAs soon as Meta approves a template, the system starts using it (e.g. reminders switch to the version with Confirm / Reschedule / Cancel buttons). No calls are made when nothing is pending.\n\nTEST accounts use the TEST credential. LIVE accounts will use the LIVE credential once it exists.",
+        "width": 520,
+        "height": 240
+      },
+      "id": "d7e25fb4-b7f5-40a0-a449-43508e3cdeb9",
+      "position": [
+        0,
+        -400
+      ]
+    },
+    {
+      "name": "Every 30 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      },
+      "id": "0373587f-07e2-475c-a219-4853008f8061",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Accounts To Check",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_template_sync_targets($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ environment: 'TEST_API' }) ] }}"
+        }
+      },
+      "id": "989efdc5-cf0e-40f6-ae70-1c9a5e7e0611",
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "name": "One Item Per Account",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// One item per WhatsApp account that still has templates waiting at Meta (none → nothing runs).\nconst r = $input.first().json.result || {};\nreturn (r.targets || []).map((t) => ({ json: t }));"
+      },
+      "notesInFlow": false,
+      "id": "3cf04031-2839-4ffb-affe-3a098465a7a1",
+      "position": [
+        520,
+        0
+      ]
+    },
+    {
+      "name": "List Templates at Meta (TEST)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "credentials": {
+        "whatsAppApi": {
+          "id": "__CRED_WA_TEST__",
+          "name": "WA – TEST sender"
+        }
+      },
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "whatsAppApi",
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "onError": "continueErrorOutput",
+      "id": "a08c7845-3b1f-4353-a218-b97bcd86a22e",
+      "position": [
+        780,
+        0
+      ]
+    },
+    {
+      "name": "Templates From Meta",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Meta's template list for this account → wa.fn_sync_templates input. A failed call stores nothing.\nconst acc = $('One Item Per Account').item.json;\nconst r = $json || {};\nconst body = (typeof r.body === 'string') ? (() => { try { return JSON.parse(r.body); } catch { return {}; } })() : (r.body || {});\nconst ok = Number(r.statusCode) >= 200 && Number(r.statusCode) < 300 && Array.isArray(body.data);\nreturn { json: { clinic_id: acc.clinic_id, environment: acc.environment, templates: ok ? body.data : [] } };"
+      },
+      "notesInFlow": false,
+      "id": "442be888-d60b-4126-a690-2bd6c567e9aa",
+      "position": [
+        1040,
+        0
+      ]
+    },
+    {
+      "name": "Store Template Status",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_sync_templates($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json) ] }}"
+        }
+      },
+      "id": "99f4c314-d532-47e1-af20-9ceb167bb647",
+      "position": [
+        1300,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Every 30 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Accounts To Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Accounts To Check": {
+      "main": [
+        [
+          {
+            "node": "One Item Per Account",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One Item Per Account": {
+      "main": [
+        [
+          {
+            "node": "List Templates at Meta (TEST)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List Templates at Meta (TEST)": {
+      "main": [
+        [
+          {
+            "node": "Templates From Meta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Templates From Meta": {
+      "main": [
+        [
+          {
+            "node": "Store Template Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": false,
+    "errorWorkflow": "__WF_WA-04__"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "clinicAutomationKey": "WA-08",
+    "folder": "00 - CORE"
+  }
+}

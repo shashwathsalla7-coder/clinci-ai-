@@ -1,0 +1,109 @@
+{
+  "name": "WA-20 Reminder Job Scheduler",
+  "nodes": [
+    {
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## WA-20 Reminder Job Scheduler\nInput `{ appointment_id }`. Creates the 24h and 2h jobs for the current schedule_version (idempotent).\n\nTimes use the clinic timezone. Quiet hours (21:00–08:00) move the 24h reminder to the evening before; the 2h reminder never moves. Past-due reminders follow `reminder_past_due_policy` (default **skip**).",
+        "width": 500,
+        "height": 240
+      },
+      "id": "9e6ec50f-e6c8-45e3-af03-b681d9ee7fd1",
+      "position": [
+        0,
+        -400
+      ]
+    },
+    {
+      "name": "Start",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "ec2926ea-112a-4130-ae26-3c154d2c5cfc",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Schedule Reminder Jobs",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_schedule_reminders($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ appointment_id: $json.appointment_id }) ] }}"
+        }
+      },
+      "id": "5a28529a-9801-4911-a52c-df96cdf2483c",
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "name": "Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return { json: $json.result ?? $json };"
+      },
+      "notesInFlow": false,
+      "id": "df35cd1b-6c72-4991-aba4-bde5fedcfa93",
+      "position": [
+        520,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Start": {
+      "main": [
+        [
+          {
+            "node": "Schedule Reminder Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Reminder Jobs": {
+      "main": [
+        [
+          {
+            "node": "Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": false,
+    "errorWorkflow": "__WF_WA-04__"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "clinicAutomationKey": "WA-20",
+    "folder": "02 - REMINDER AUTOMATION"
+  }
+}

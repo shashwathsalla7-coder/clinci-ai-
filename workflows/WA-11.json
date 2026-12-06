@@ -1,0 +1,263 @@
+{
+  "name": "WA-11 Appointment Cancellation",
+  "nodes": [
+    {
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## WA-11 Appointment Cancellation\nCalled when a confirmed, already-notified booking becomes cancelled. Before this runs, the DB has already set the status, **cancelled pending reminder jobs** and **bumped schedule_version** (so in-flight jobs are skipped too).\n\nRepeated cancellation events return `none`, and the message key `cancel:<uid>` blocks duplicates.",
+        "width": 520,
+        "height": 220
+      },
+      "id": "20b19020-dfa5-4f59-aa53-1301b207e647",
+      "position": [
+        0,
+        -400
+      ]
+    },
+    {
+      "name": "Start",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "6402c663-9534-4b06-a074-d14a290d244e",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Cancellation Context",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_message_context($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ appointment_id: $json.state.appointment_id, message_type: 'appointment_cancelled' }) ] }}"
+        }
+      },
+      "id": "d8d50019-ee7a-4afd-a17a-17342b08484f",
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "name": "Context OK?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a534b607-6a62-4a8d-a079-82b9a58a45af",
+              "leftValue": "={{ !!($json.result.ok === true) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "109cefdd-35b3-4430-a053-174ea4c19d2e",
+      "position": [
+        520,
+        0
+      ]
+    },
+    {
+      "name": "Engine Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Use the DB context as engine input. A caller may only LOWER the environment (tests force DRY_RUN).\nconst ctx = { ...$json.result };\nconst req = $('Start').first().json.force_environment;\nconst rank = { DRY_RUN: 0, TEST_API: 1, LIVE: 2 };\nif (req && rank[req] !== undefined && rank[req] < (rank[ctx.environment] ?? 0)) ctx.environment = req;\nreturn { json: ctx };"
+      },
+      "notesInFlow": false,
+      "id": "fdc20d6d-69d4-4c73-a9b9-de0ecc9cd6fa",
+      "position": [
+        780,
+        -200
+      ]
+    },
+    {
+      "name": "Send via Message Engine",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__WF_WA-02__"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "d5b18de8-d535-46a0-a09f-9cfacf3b4981",
+      "position": [
+        1040,
+        -200
+      ]
+    },
+    {
+      "name": "Record Context Failure",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_record_failure($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ workflow_name: 'WA-11 Appointment Cancellation', node_name: 'Cancellation Context', error_class: 'configuration', error_message: String($json.result.error) + ' ' + String($json.result.variables ?? ''), execution_id: $execution.id }) ] }}"
+        }
+      },
+      "id": "10611d96-1463-441f-a9ad-50a9497c4096",
+      "position": [
+        780,
+        200
+      ]
+    },
+    {
+      "name": "Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const start = $('Start').first().json;\nlet send = null;\ntry { send = $('Send via Message Engine').first().json; } catch (e) { /* not executed */ }\nreturn [{ json: { event_id: start.event_id ?? null, appointment_id: start.state?.appointment_id ?? null,\n                  action: start.state?.action ?? null, send } }];"
+      },
+      "notesInFlow": false,
+      "id": "f9790600-4209-401a-a478-da0f2ba19db3",
+      "position": [
+        2080,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Start": {
+      "main": [
+        [
+          {
+            "node": "Cancellation Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cancellation Context": {
+      "main": [
+        [
+          {
+            "node": "Context OK?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Context OK?": {
+      "main": [
+        [
+          {
+            "node": "Engine Input",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record Context Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Engine Input": {
+      "main": [
+        [
+          {
+            "node": "Send via Message Engine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send via Message Engine": {
+      "main": [
+        [
+          {
+            "node": "Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Context Failure": {
+      "main": [
+        [
+          {
+            "node": "Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": false,
+    "errorWorkflow": "__WF_WA-04__"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "clinicAutomationKey": "WA-11",
+    "folder": "01 - APPOINTMENT AUTOMATION"
+  }
+}

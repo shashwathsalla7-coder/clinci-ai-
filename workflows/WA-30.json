@@ -1,0 +1,655 @@
+{
+  "name": "WA-30 Consultation Completion",
+  "nodes": [
+    {
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## WA-30 Consultation Completion (all clinics)\nClinic staff (or the clinic system) mark a visit done:\n`POST /webhook/wa/staff/consultation-completed`\nHeader `Authorization: Bearer <that clinic's staff token>` (issued by WA-06; stored hashed in `wa.clinic_secrets`).\nBody `{ \"booking_uid\": \"...\", \"outcome\": \"completed\" | \"no_show\", \"completed_by\": \"Reception\" }`\n\nThe token identifies the clinic: a clinic can only complete its **own** appointments.\nA meeting simply ending in Cal.com is **not** treated as a completed consultation.",
+        "width": 560,
+        "height": 280
+      },
+      "id": "2b3353a2-bbd3-4981-a8af-344b45917eeb",
+      "position": [
+        0,
+        -400
+      ]
+    },
+    {
+      "name": "Staff: Consultation Completed",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "a2313bae-72c9-4e4d-a6be-c7f4db52060e",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "wa/staff/consultation-completed",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "69bb3528-11d7-4858-a620-0d760cee9918",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Extract Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const hook = $('Staff: Consultation Completed').first().json;\nconst b = hook.body || {};\nreturn [{ json: { source: 'staff', signature: (hook.headers || {})['authorization'] || '',\n                  request: { booking_uid: b.booking_uid || null, appointment_id: b.appointment_id || null,\n                             outcome: b.outcome || 'completed', completed_by: String(b.completed_by || 'staff').slice(0, 80) } } }];"
+      },
+      "notesInFlow": false,
+      "id": "f8ff32a3-cbfd-48ed-aa6c-4d4f9ae725ac",
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "name": "Verify Staff Token",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_verify_signature($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ source: 'desk', signature: $json.signature }) ] }}"
+        }
+      },
+      "id": "e0dd3f05-7a0b-4703-a130-79f7ed7b930c",
+      "position": [
+        520,
+        0
+      ]
+    },
+    {
+      "name": "Token Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b77cd4e8-3a49-45d7-a348-928683f62836",
+              "leftValue": "={{ !!($json.result.valid === true) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "137cead3-12cc-4854-a907-75a25d3a099f",
+      "position": [
+        780,
+        0
+      ]
+    },
+    {
+      "name": "Reject (401)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ ({ ok: false, error: 'unauthorized' }) }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "193d6173-4e1d-48af-a9c8-d2b9f919963b",
+      "position": [
+        1040,
+        200
+      ]
+    },
+    {
+      "name": "Request Body",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// clinic_id comes from the verified staff token, never from the request body\nreturn [{ json: { ...$('Extract Request').first().json.request, clinic_id: $('Verify Staff Token').first().json.result.clinic_id } }];"
+      },
+      "notesInFlow": false,
+      "id": "2d5c8666-c037-4bb3-ad2b-0cfc2e15a274",
+      "position": [
+        1040,
+        0
+      ]
+    },
+    {
+      "name": "Start (tests)",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "8aed7c3a-6290-4524-adeb-a4feb893abfc",
+      "position": [
+        1040,
+        400
+      ]
+    },
+    {
+      "name": "Completion Input",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "parameters": {},
+      "id": "b2496580-f91b-473c-a711-b635103ff223",
+      "position": [
+        1300,
+        0
+      ]
+    },
+    {
+      "name": "Record Completion",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_complete_consultation($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json) ] }}"
+        }
+      },
+      "id": "ce77b159-1974-4ee0-ae93-c0fa0edf7ba2",
+      "position": [
+        1560,
+        0
+      ]
+    },
+    {
+      "name": "Completed Now?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "eb47fa5c-ec8a-4568-a1d0-648959bdf259",
+              "leftValue": "={{ !!($json.result.ok === true && $json.result.changed === true && $json.result.status === 'completed') }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "7a632608-3ca0-473d-add0-c194726180cc",
+      "position": [
+        1820,
+        0
+      ]
+    },
+    {
+      "name": "Follow-up Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return [{ json: { appointment_id: $('Record Completion').first().json.result.appointment_id } }];"
+      },
+      "notesInFlow": false,
+      "id": "678d94b6-fd1f-4994-af44-f42f2d02440b",
+      "position": [
+        2080,
+        -200
+      ]
+    },
+    {
+      "name": "Schedule Follow-up",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__WF_WA-31__"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "6d0c2af0-fcd6-4673-af97-d25b1958def3",
+      "position": [
+        2340,
+        -200
+      ]
+    },
+    {
+      "name": "Feedback Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return [{ json: { appointment_id: $('Record Completion').first().json.result.appointment_id } }];"
+      },
+      "notesInFlow": false,
+      "id": "92541006-79a9-47b6-ad91-030b45e612c2",
+      "position": [
+        2600,
+        -200
+      ]
+    },
+    {
+      "name": "Schedule Feedback",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__WF_WA-32__"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "6b011832-df99-4c55-a6ec-d6d2124fd601",
+      "position": [
+        2860,
+        -200
+      ]
+    },
+    {
+      "name": "Completion Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const r = $('Record Completion').first().json.result || {};\nlet followup = null, feedback = null;\ntry { followup = $('Schedule Follow-up').first().json; } catch (e) { /* not executed */ }\ntry { feedback = $('Schedule Feedback').first().json; } catch (e) { /* not executed */ }\nreturn [{ json: { ...r, followup, feedback } }];"
+      },
+      "notesInFlow": false,
+      "id": "ea4690cb-25f7-4d61-a4e1-5ce9c83578f1",
+      "position": [
+        3120,
+        0
+      ]
+    },
+    {
+      "name": "Called by Webhook?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "80f5aa2b-823a-484c-a7b9-646ea32b24ad",
+              "leftValue": "={{ !!($('Staff: Consultation Completed').isExecuted) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "ca36c006-fe37-4549-a580-ae032f13ced7",
+      "position": [
+        3380,
+        0
+      ]
+    },
+    {
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": "={{ $json.ok ? 200 : 400 }}"
+        }
+      },
+      "id": "89ddfb5c-c256-4033-ab07-3cff519003f6",
+      "position": [
+        3640,
+        -200
+      ]
+    },
+    {
+      "name": "Done",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "parameters": {},
+      "id": "5e7dbaad-6266-451b-a9a9-728d97d72d0a",
+      "position": [
+        3640,
+        200
+      ]
+    },
+    {
+      "name": "Missed Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const m = $('Record Completion').first().json.result.missed_message;\nreturn m ? [{ json: m }] : [];"
+      },
+      "notesInFlow": false,
+      "id": "4ec9b740-3f4c-4206-aec0-29f28fbd5be1",
+      "position": [
+        2080,
+        400
+      ]
+    },
+    {
+      "name": "Send Missed Message",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__WF_WA-02__"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "1b0b0f18-f123-40f2-ae2d-40112ffe39e2",
+      "position": [
+        2340,
+        400
+      ]
+    }
+  ],
+  "connections": {
+    "Staff: Consultation Completed": {
+      "main": [
+        [
+          {
+            "node": "Extract Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Request": {
+      "main": [
+        [
+          {
+            "node": "Verify Staff Token",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Staff Token": {
+      "main": [
+        [
+          {
+            "node": "Token Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Token Valid?": {
+      "main": [
+        [
+          {
+            "node": "Request Body",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject (401)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Request Body": {
+      "main": [
+        [
+          {
+            "node": "Completion Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start (tests)": {
+      "main": [
+        [
+          {
+            "node": "Completion Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Completion Input": {
+      "main": [
+        [
+          {
+            "node": "Record Completion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Completion": {
+      "main": [
+        [
+          {
+            "node": "Completed Now?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Missed Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Completed Now?": {
+      "main": [
+        [
+          {
+            "node": "Follow-up Input",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Completion Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Follow-up Input": {
+      "main": [
+        [
+          {
+            "node": "Schedule Follow-up",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Follow-up": {
+      "main": [
+        [
+          {
+            "node": "Feedback Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Feedback Input": {
+      "main": [
+        [
+          {
+            "node": "Schedule Feedback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Feedback": {
+      "main": [
+        [
+          {
+            "node": "Completion Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Missed Message": {
+      "main": [
+        [
+          {
+            "node": "Send Missed Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Completion Result": {
+      "main": [
+        [
+          {
+            "node": "Called by Webhook?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Called by Webhook?": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Done",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": false,
+    "errorWorkflow": "__WF_WA-04__"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "clinicAutomationKey": "WA-30",
+    "folder": "03 - FOLLOW-UP AUTOMATION"
+  }
+}

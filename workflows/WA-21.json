@@ -1,0 +1,410 @@
+{
+  "name": "WA-21 Central Reminder Dispatcher",
+  "nodes": [
+    {
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## WA-21 Central Reminder Dispatcher\nOne timer for ALL reminders, follow-ups and feedback (every 5 min, batch 25).\n\n1. Recover expired leases (crash/restart safe; never blind-resends).\n2. **Atomic claim** with `FOR UPDATE SKIP LOCKED` → two runs can never take the same job.\n3. Per job: re-check appointment status, schedule_version, consent, lateness.\n4. Send via WA-02, then sent / backoff retry / dead / uncertain.\n\nKill switch: `dispatcher_enabled = false`.",
+        "width": 520,
+        "height": 280
+      },
+      "id": "112c9c78-0aaf-4868-a0cc-9f2b33279deb",
+      "position": [
+        0,
+        -400
+      ]
+    },
+    {
+      "name": "Every 5 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      },
+      "id": "eeb58b23-b12b-4a6f-a382-e6bc7ff43bad",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Start (manual / tests)",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "ad0dcbdd-46f0-4a02-a67a-3cbbace0dffb",
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "name": "Worker Identity",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// One identity per execution; the DB lease is bound to it.\nreturn [{ json: { worker_id: 'n8n-exec-' + $execution.id } }];"
+      },
+      "notesInFlow": false,
+      "id": "f270b8fe-096c-4575-a3e4-8a59310b7645",
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "name": "Recover Stale Claims",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_recover_stale_claims($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({}) ] }}"
+        }
+      },
+      "id": "2e349274-f86b-4531-adb1-b6f10656223f",
+      "position": [
+        520,
+        0
+      ]
+    },
+    {
+      "name": "Claim Due Jobs",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_claim_due_jobs($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ worker_id: $('Worker Identity').first().json.worker_id }) ] }}"
+        }
+      },
+      "id": "3e56c923-9972-4cb2-a446-c964832e702e",
+      "position": [
+        780,
+        0
+      ]
+    },
+    {
+      "name": "Split Jobs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const r = $input.first().json.result || {};\nreturn (r.jobs || []).map((j) => ({ json: { ...j, worker_id: r.worker_id } }));"
+      },
+      "notesInFlow": false,
+      "id": "f8764e8d-75b6-4db6-aa35-f4fe1e33be20",
+      "position": [
+        1040,
+        0
+      ]
+    },
+    {
+      "name": "Prepare Job",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_prepare_job($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ job_id: $json.job_id, worker_id: $json.worker_id }) ] }}"
+        }
+      },
+      "id": "1fb4307d-ccef-49e3-a2e4-299a396d7835",
+      "position": [
+        1300,
+        0
+      ]
+    },
+    {
+      "name": "Job Decision",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 3,
+        "output": "={{ ({ SEND: 0, SKIP: 1 })[$json.result.decision] ?? 2 }}"
+      },
+      "id": "d9f3a618-2c4f-4c7a-aa57-6c9b6fb12c93",
+      "position": [
+        1560,
+        0
+      ]
+    },
+    {
+      "name": "Engine Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return { json: $json.result.engine_input };"
+      },
+      "notesInFlow": false,
+      "id": "52627809-3277-4d31-a422-717acac6ad32",
+      "position": [
+        1820,
+        -200
+      ]
+    },
+    {
+      "name": "Send via Message Engine",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__WF_WA-02__"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "b2408d91-f539-4581-aee9-bd0486abfa34",
+      "position": [
+        2080,
+        -200
+      ]
+    },
+    {
+      "name": "Complete Job",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_complete_job($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ job_id: $json.reminder_job_id, worker_id: $('Worker Identity').first().json.worker_id, result: $json }) ] }}"
+        }
+      },
+      "id": "cf68405a-360b-43e1-ab65-6bd362145465",
+      "position": [
+        2340,
+        -200
+      ]
+    },
+    {
+      "name": "Skipped (recorded in DB)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "parameters": {},
+      "id": "9b61f2ca-dbe8-4aa7-a127-5610d250132d",
+      "position": [
+        1820,
+        200
+      ]
+    },
+    {
+      "name": "Complete Job (context error)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_complete_job($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ job_id: $json.result.job_id, worker_id: $('Worker Identity').first().json.worker_id, result: { status: 'blocked', reason: $json.result.reason } }) ] }}"
+        }
+      },
+      "id": "2e52b0bc-ec60-413f-a8bf-9458e38092fb",
+      "position": [
+        1820,
+        600
+      ]
+    }
+  ],
+  "connections": {
+    "Every 5 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Worker Identity",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start (manual / tests)": {
+      "main": [
+        [
+          {
+            "node": "Worker Identity",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Worker Identity": {
+      "main": [
+        [
+          {
+            "node": "Recover Stale Claims",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recover Stale Claims": {
+      "main": [
+        [
+          {
+            "node": "Claim Due Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim Due Jobs": {
+      "main": [
+        [
+          {
+            "node": "Split Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Jobs": {
+      "main": [
+        [
+          {
+            "node": "Prepare Job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Job": {
+      "main": [
+        [
+          {
+            "node": "Job Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Job Decision": {
+      "main": [
+        [
+          {
+            "node": "Engine Input",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Skipped (recorded in DB)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Complete Job (context error)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Engine Input": {
+      "main": [
+        [
+          {
+            "node": "Send via Message Engine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send via Message Engine": {
+      "main": [
+        [
+          {
+            "node": "Complete Job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": false,
+    "errorWorkflow": "__WF_WA-04__"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "clinicAutomationKey": "WA-21",
+    "folder": "02 - REMINDER AUTOMATION"
+  }
+}

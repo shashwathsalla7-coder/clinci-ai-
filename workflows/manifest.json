@@ -1,0 +1,464 @@
+{
+  "generated": "2026-11-25T13:39:19.522Z",
+  "n8n": "2.46.6",
+  "workflows": [
+    {
+      "key": "WA-02",
+      "name": "WA-02 Shared WhatsApp Message Engine",
+      "folder": "00 - CORE",
+      "file": "WA-02.json",
+      "nodes": 13,
+      "calls": [
+        "WA-04"
+      ],
+      "credentials": [
+        "__CRED_WA_POSTGRES__",
+        "__CRED_WA_TEST__",
+        "__CRED_WA_LIVE__"
+      ]
+    },
+    {
+      "key": "WA-01",
+      "name": "WA-01 Event Router (Cal.com)",
+      "folder": "00 - CORE",
+      "file": "WA-01.json",
+      "nodes": 40,
+      "calls": [
+        "WA-10",
+        "WA-11",
+        "WA-12",
+        "WA-04"
+      ],
+      "credentials": [
+        "__CRED_WA_POSTGRES__"
+      ]
+    },
+    {
+      "key": "WA-03",
+      "name": "WA-03 Message Status Listener (Meta webhook)",
+      "folder": "00 - CORE",
+      "file": "WA-03.json",
+      "nodes": 23,
+      "calls": [
+        "WA-05",
+        "WA-04"
+      ],
+      "credentials": [
+        "__CRED_WA_POSTGRES__"
+      ]
+    },
+    {
+      "key": "WA-05",
+      "name": "WA-05 Inbound WhatsApp Handler",
+      "folder": "00 - CORE",
+      "file": "WA-05.json",
+      "nodes": 21,
+      "calls": [
+        "WA-04",
+        "WA-02",
+        "WA-40",
+        "WA-23"
+      ],
+      "credentials": [
+        "__CRED_WA_POSTGRES__"
+      ]
+    },
+    {
+      "key": "WA-40",
+      "name": "WA-40 WhatsApp AI Receptionist",
+      "folder": "00 - CORE",
+      "file": "WA-40.json",
+      "nodes": 14,
+      "calls": [
+        "WA-02",
+        "WA-04"
+      ],
+      "credentials": [
+        "__CRED_WA_POSTGRES__"
+      ]
+    },
+    {
+      "key": "WA-04",
+      "name": "WA-04 Global Error Handler",
+      "folder": "00 - CORE",
+      "file": "WA-04.json",
+      "nodes": 10,
+      "calls": [],
+      "credentials": [
+        "__CRED_WA_POSTGRES__",
+        "__CRED_SMTP__"
+      ]
+    },
+    {
+      "key": "WA-06",
+      "name": "WA-06 Platform Admin API (clinics)",
+      "folder": "00 - CORE",
+      "file": "WA-06.json",
+      "nodes": 8,
+      "calls": [
+        "WA-04"
+      ],
+      "credentials": [
+        "__CRED_WA_POSTGRES__"
+      ]
+    },
+    {
+      "key": "WA-09",
+      "name": "WA-09 Clinic WhatsApp Setup",
+      "folder": "00 - CORE",
+      "file": "WA-09.json",
+      "nodes": 16,
+      "calls": [
+        "WA-04"
+      ],
+      "credentials": [
+        "__CRED_WA_POSTGRES__",
+        "__CRED_WA_TEST__",
+        "__CRED_WA_LIVE__"
+      ]
+    },
+    {
+      "key": "WA-08",
+      "name": "WA-08 Template Status Sync",
+      "folder": "00 - CORE",
+      "file": "WA-08.json",
+      "nodes": 7,
+      "calls": [
+        "WA-04"
+      ],
+      "credentials": [
+        "__CRED_WA_POSTGRES__",
+        "__CRED_WA_TEST__"
+      ]
+    },
+    {
+      "key": "WA-07",
+      "name": "WA-07 Template Submission (per clinic)",
+      "folder": "00 - CORE",
+      "file": "WA-07.json",
+      "nodes": 11,
+      "calls": [
+        "WA-04"
+      ],
+      "credentials": [
+        "__CRED_WA_POSTGRES__",
+        "__CRED_WA_TEST__",
+        "__CRED_WA_LIVE__"
+      ]
+    },
+    {
+      "key": "WA-00",
+      "name": "WA-00 Health Check",
+      "folder": "00 - CORE",
+      "file": "WA-00.json",
+      "nodes": 17,
+      "calls": [
+        "WA-04"
+      ],
+      "credentials": [
+        "__CRED_WA_POSTGRES__",
+        "__CRED_WA_TEST__",
+        "__CRED_WA_LIVE__"
+      ]
+    },
+    {
+      "key": "WA-10",
+      "name": "WA-10 Appointment Confirmation",
+      "folder": "01 - APPOINTMENT AUTOMATION",
+      "file": "WA-10.json",
+      "nodes": 11,
+      "calls": [
+        "WA-02",
+        "WA-20",
+        "WA-04"
+      ],
+      "credentials": [
+        "__CRED_WA_POSTGRES__"
+      ]
+    },
+    {
+      "key": "WA-11",
+      "name": "WA-11 Appointment Cancellation",
+      "folder": "01 - APPOINTMENT AUTOMATION",
+      "file": "WA-11.json",
+      "nodes": 8,
+      "calls": [
+        "WA-02",
+        "WA-04"
+      ],
+      "credentials": [
+        "__CRED_WA_POSTGRES__"
+      ]
+    },
+    {
+      "key": "WA-12",
+      "name": "WA-12 Appointment Rescheduling",
+      "folder": "01 - APPOINTMENT AUTOMATION",
+      "file": "WA-12.json",
+      "nodes": 11,
+      "calls": [
+        "WA-02",
+        "WA-20",
+        "WA-04"
+      ],
+      "credentials": [
+        "__CRED_WA_POSTGRES__"
+      ]
+    },
+    {
+      "key": "WA-20",
+      "name": "WA-20 Reminder Job Scheduler",
+      "folder": "02 - REMINDER AUTOMATION",
+      "file": "WA-20.json",
+      "nodes": 4,
+      "calls": [
+        "WA-04"
+      ],
+      "credentials": [
+        "__CRED_WA_POSTGRES__"
+      ]
+    },
+    {
+      "key": "WA-21",
+      "name": "WA-21 Central Reminder Dispatcher",
+      "folder": "02 - REMINDER AUTOMATION",
+      "file": "WA-21.json",
+      "nodes": 14,
+      "calls": [
+        "WA-02",
+        "WA-04"
+      ],
+      "credentials": [
+        "__CRED_WA_POSTGRES__"
+      ]
+    },
+    {
+      "key": "WA-22",
+      "name": "WA-22 Daily Follow-up Call List",
+      "folder": "03 - FOLLOW-UP AUTOMATION",
+      "file": "WA-22.json",
+      "nodes": 6,
+      "calls": [
+        "WA-02",
+        "WA-04"
+      ],
+      "credentials": [
+        "__CRED_WA_POSTGRES__"
+      ]
+    },
+    {
+      "key": "WA-23",
+      "name": "WA-23 Staff Alert: Patient Needs a Person",
+      "folder": "03 - FOLLOW-UP AUTOMATION",
+      "file": "WA-23.json",
+      "nodes": 6,
+      "calls": [
+        "WA-02",
+        "WA-04"
+      ],
+      "credentials": [
+        "__CRED_WA_POSTGRES__"
+      ]
+    },
+    {
+      "key": "WA-24",
+      "name": "WA-24 Doctor Away (urgent leave)",
+      "folder": "01 - APPOINTMENT AUTOMATION",
+      "file": "WA-24.json",
+      "nodes": 28,
+      "calls": [
+        "WA-02",
+        "WA-04"
+      ],
+      "credentials": [
+        "__CRED_WA_POSTGRES__"
+      ]
+    },
+    {
+      "key": "WA-27",
+      "name": "WA-27 Voice Calls (AI receptionist)",
+      "folder": "00 - CORE",
+      "file": "WA-27.json",
+      "nodes": 20,
+      "calls": [
+        "WA-04"
+      ],
+      "credentials": [
+        "__CRED_WA_POSTGRES__"
+      ]
+    },
+    {
+      "key": "WA-26",
+      "name": "WA-26 Doctor Running Late",
+      "folder": "01 - APPOINTMENT AUTOMATION",
+      "file": "WA-26.json",
+      "nodes": 12,
+      "calls": [
+        "WA-02",
+        "WA-04"
+      ],
+      "credentials": [
+        "__CRED_WA_POSTGRES__"
+      ]
+    },
+    {
+      "key": "WA-25",
+      "name": "WA-25 Patient Data Requests (DPDP)",
+      "folder": "03 - FOLLOW-UP AUTOMATION",
+      "file": "WA-25.json",
+      "nodes": 9,
+      "calls": [
+        "WA-04"
+      ],
+      "credentials": [
+        "__CRED_WA_POSTGRES__"
+      ]
+    },
+    {
+      "key": "WA-30",
+      "name": "WA-30 Consultation Completion",
+      "folder": "03 - FOLLOW-UP AUTOMATION",
+      "file": "WA-30.json",
+      "nodes": 21,
+      "calls": [
+        "WA-31",
+        "WA-32",
+        "WA-02",
+        "WA-04"
+      ],
+      "credentials": [
+        "__CRED_WA_POSTGRES__"
+      ]
+    },
+    {
+      "key": "WA-31",
+      "name": "WA-31 Post-Visit Follow-up",
+      "folder": "03 - FOLLOW-UP AUTOMATION",
+      "file": "WA-31.json",
+      "nodes": 4,
+      "calls": [
+        "WA-04"
+      ],
+      "credentials": [
+        "__CRED_WA_POSTGRES__"
+      ]
+    },
+    {
+      "key": "WA-32",
+      "name": "WA-32 Feedback Request",
+      "folder": "03 - FOLLOW-UP AUTOMATION",
+      "file": "WA-32.json",
+      "nodes": 4,
+      "calls": [
+        "WA-04"
+      ],
+      "credentials": [
+        "__CRED_WA_POSTGRES__"
+      ]
+    },
+    {
+      "key": "WA-90",
+      "name": "WA-90 API Connectivity Test",
+      "folder": "04 - TESTING",
+      "file": "WA-90.json",
+      "nodes": 12,
+      "calls": [
+        "WA-02",
+        "WA-04"
+      ],
+      "credentials": [
+        "__CRED_WA_POSTGRES__",
+        "__CRED_WA_TEST__"
+      ]
+    },
+    {
+      "key": "WA-91",
+      "name": "WA-91 Booking Test Generator",
+      "folder": "04 - TESTING",
+      "file": "WA-91.json",
+      "nodes": 13,
+      "calls": [
+        "WA-10",
+        "WA-04"
+      ],
+      "credentials": [
+        "__CRED_WA_POSTGRES__"
+      ]
+    },
+    {
+      "key": "WA-92",
+      "name": "WA-92 Cancellation Test Generator",
+      "folder": "04 - TESTING",
+      "file": "WA-92.json",
+      "nodes": 16,
+      "calls": [
+        "WA-10",
+        "WA-11",
+        "WA-04"
+      ],
+      "credentials": [
+        "__CRED_WA_POSTGRES__"
+      ]
+    },
+    {
+      "key": "WA-93",
+      "name": "WA-93 Rescheduling Test Generator",
+      "folder": "04 - TESTING",
+      "file": "WA-93.json",
+      "nodes": 17,
+      "calls": [
+        "WA-10",
+        "WA-12",
+        "WA-04"
+      ],
+      "credentials": [
+        "__CRED_WA_POSTGRES__"
+      ]
+    },
+    {
+      "key": "WA-94",
+      "name": "WA-94 Reminder Test Generator",
+      "folder": "04 - TESTING",
+      "file": "WA-94.json",
+      "nodes": 18,
+      "calls": [
+        "WA-10",
+        "WA-21",
+        "WA-04"
+      ],
+      "credentials": [
+        "__CRED_WA_POSTGRES__"
+      ]
+    },
+    {
+      "key": "WA-95",
+      "name": "WA-95 Failure Simulation",
+      "folder": "04 - TESTING",
+      "file": "WA-95.json",
+      "nodes": 28,
+      "calls": [
+        "WA-10",
+        "WA-04"
+      ],
+      "credentials": [
+        "__CRED_WA_POSTGRES__"
+      ]
+    },
+    {
+      "key": "WA-96",
+      "name": "WA-96 Final Live-Template Test (TEST_API)",
+      "folder": "04 - TESTING",
+      "file": "WA-96.json",
+      "nodes": 16,
+      "calls": [
+        "WA-10",
+        "WA-21",
+        "WA-11",
+        "WA-04"
+      ],
+      "credentials": [
+        "__CRED_WA_POSTGRES__"
+      ]
+    }
+  ]
+}

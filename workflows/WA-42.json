@@ -1,0 +1,868 @@
+{
+  "updatedAt": "2026-11-24T16:30:54.875Z",
+  "createdAt": "2026-10-29T13:42:45.220Z",
+  "id": "WA42VoiceChgAll1",
+  "name": "WA-42 Voice Booking Changes (all clinics)",
+  "description": null,
+  "active": false,
+  "isArchived": false,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "wa/voice/booking-change",
+        "responseMode": "responseNode",
+        "options": {},
+        "authentication": "headerAuth"
+      },
+      "id": "de162b9f-2b30-416a-83bd-1603afef48eb",
+      "name": "Webhook — Cancellation & Rescheduling",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -656,
+        192
+      ],
+      "webhookId": "afae2e51-b00a-4944-8195-c55bbb493e23",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "VoiceHookSecret1",
+          "name": "Voice webhook secret"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// MAX_DAYS_AHEAD (2026-12-01, audit #29): same limit as the WhatsApp assistant\nconst MAX_DAYS_AHEAD = 60;\nconst istDay = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);\nconst lastBookableDay = istDay(new Date(Date.now() + MAX_DAYS_AHEAD * 864e5));\nconst lastBookableWords = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(Date.now() + MAX_DAYS_AHEAD * 864e5));\nconst tooFarMsg = 'Not booked: the clinic takes bookings only ' + MAX_DAYS_AHEAD + ' days ahead. The last date that can be booked is ' + lastBookableWords + '. Say sorry, and offer that date or an earlier one, or ask the caller to call again closer to the time.';\n// Cancel / reschedule for ANY clinic (WA-42). The calendar key comes from Load Clinic.\n\n// MULTI_CLINIC (2026-12-03): this clinic's doctors, Priya's own lines and the calendar key come from the database\n// (Load Clinic -> wa.fn_voice_clinic). Nothing about one clinic is written in this code any more.\nlet CLINIC = $('Load Clinic').first().json.result;\nif (typeof CLINIC === 'string') { try { CLINIC = JSON.parse(CLINIC); } catch (e) { CLINIC = null; } }\nif (!CLINIC || CLINIC.ok !== true) {\n  return [{ json: { ok: false, error: (CLINIC && CLINIC.error) || 'CLINIC_NOT_FOUND', httpStatus: 400,\n    message: (CLINIC && CLINIC.message) || 'This clinic is not set up for calls. Say sorry and that the clinic team will call them back.' } }];\n}\nconst WEBHOOK_ITEM = $('Webhook — Cancellation & Rescheduling').first().json;\nconst incoming = WEBHOOK_ITEM ?? {};\nconst raw = incoming.body && typeof incoming.body === 'object' && !Array.isArray(incoming.body)\n  ? { ...incoming, ...incoming.body }\n  : incoming;\nconst pick = (...keys) => {\n  for (const k of keys) {\n    const v = raw[k];\n    if (v !== undefined && v !== null && String(v).trim() !== '') return v;\n  }\n  return undefined;\n};\nconst str = v => v === undefined || v === null ? '' : String(v).trim();\nconst norm = v => str(v).toLowerCase().replace(/[\\s-]+/g, '_');\nconst actionInput = norm(pick('action', 'operation', 'intent'));\nconst aliases = {\n  find_booking: 'find_booking', lookup_booking: 'find_booking', find_appointment: 'find_booking', get_booking: 'find_booking',\n  cancel: 'cancel_appointment', cancel_booking: 'cancel_appointment', cancel_appointment: 'cancel_appointment',\n  reschedule: 'reschedule_appointment', reschedule_booking: 'reschedule_appointment', reschedule_appointment: 'reschedule_appointment'\n};\nconst action = aliases[actionInput] || actionInput;\nconst doctorInput = norm(pick('doctor_id', 'doctorId', 'doctor', 'doctor_name', 'doctorName')).replace(/^(dr_?|doctor_?)/, '').replace(/[^a-z0-9_]/g, '');\nconst doctors = Object.fromEntries(Object.entries(CLINIC.doctors || {}).map(([k, d]) => [k, { name: d.doctor_name, eventTypeId: d.eventTypeId }]));   // this clinic's doctors (db)\nconst doctor_id = doctors[doctorInput] ? doctorInput : (Object.keys(doctors).find((k) => doctorInput.includes(k)) || '');\nconst doctor = doctors[doctor_id];\nconst patient_email = str(pick('patient_email', 'patientEmail', 'attendee_email', 'attendeeEmail', 'email')).toLowerCase();\n// PHONE_ID (2026-11-24): the caller's own number identifies them when there is no email.\nconst AGENT_LINES = (CLINIC.agent_lines || []).map(String);\nconst last10 = (x) => String(x ?? '').replace(/[^0-9]/g, '').slice(-10);\nconst isAgentLine = (x) => { const d = String(x ?? '').replace(/[^0-9]/g, ''); return d !== '' && AGENT_LINES.some((a) => d === a || d === a.slice(2)); };\nconst callerLine = isAgentLine(raw.from_number) ? (isAgentLine(raw.to_number) ? '' : raw.to_number) : raw.from_number;\nconst patient_phone10 = /^[6-9][0-9]{9}$/.test(last10(callerLine)) ? last10(callerLine) : '';\nconst bookingUid = str(pick('booking_uid', 'bookingUid', 'bookingUID', 'uid'));\nconst confirmedRaw = pick('confirmed', 'patient_confirmed', 'confirmation_confirmed');\nconst confirmed = confirmedRaw === true || ['true', 'yes', 'confirmed'].includes(norm(confirmedRaw));\nconst timeZone = str(pick('timeZone', 'timezone', 'time_zone')) || 'Asia/Kolkata';\nconst cancellationReason = (str(pick('cancellation_reason', 'cancellationReason')) || 'Cancellation requested by patient').slice(0, 300);\nconst reschedulingReason = (str(pick('rescheduling_reason', 'reschedulingReason')) || 'Rescheduling requested by patient').slice(0, 300);\nconst newStartRaw = str(pick('new_start', 'newStart', 'new_time', 'newTime'));\nlet newStart = '';\nlet slotQueryDate = '';\nlet slotQueryEndDate = '';\nconst errors = [];\nconst validEmail = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(patient_email);\nif (!['find_booking', 'cancel_appointment', 'reschedule_appointment'].includes(action)) errors.push('action must be find_booking, cancel_appointment, or reschedule_appointment.');\nif (!doctor) errors.push('doctor_id must be one of: ' + Object.keys(doctors).join(', ') + '.');\n// AUDIT #18 (2026-12-01): bookings are found and changed ONLY with the caller's own phone number. An email is never accepted.\nif (!patient_phone10) errors.push(\"The caller's phone number is not available. Do not ask for an email: say the clinic team will call them back to help with this booking.\");\nconst identity = 'phone';\nif (['cancel_appointment', 'reschedule_appointment'].includes(action)) {\n  if (!bookingUid || !/^[A-Za-z0-9_-]{6,128}$/.test(bookingUid)) errors.push('booking_uid must be the actual Cal.com booking UID returned by find_booking.');\n  if (!confirmed) errors.push('confirmed must be true only after the patient explicitly confirms this exact appointment and action.');\n}\nif (action === 'reschedule_appointment') {\n  if (!newStartRaw || !/^\\d{4}-\\d{2}-\\d{2}T/.test(newStartRaw) || !/(Z|[+-]\\d{2}:?\\d{2})$/i.test(newStartRaw)) {\n    errors.push('new_start must be a full ISO timestamp with timezone, such as 2026-10-30T10:30:00+05:30.');\n  } else {\n    const dt = new Date(newStartRaw);\n    if (Number.isNaN(dt.getTime())) errors.push('new_start is not a valid date/time.');\n    else {\n      newStart = dt.toISOString();\n      if (istDay(dt) > lastBookableDay) errors.push(tooFarMsg.replace('Not booked', 'Not moved'));\n      try {\n        const parts = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(dt);\n        const p = Object.fromEntries(parts.map(x => [x.type, x.value]));\n        slotQueryDate = `${p.year}-${p.month}-${p.day}`;\n        const next = new Date(Date.parse(slotQueryDate + 'T00:00:00Z') + 86400000);\n        slotQueryEndDate = next.toISOString().slice(0, 10);\n      } catch (e) { errors.push('timeZone is invalid. Use an IANA timezone such as Asia/Kolkata.'); }\n    }\n  }\n}\nconst ok = errors.length === 0;\nconst routeKey = ok ? `${doctor_id}_${action}` : 'invalid';\nreturn [{ json: {\n  ok, httpStatus: ok ? 200 : 400, routeKey, message: ok ? 'Input validated.' : errors.join(' '), errors,\n  action, doctor_id, doctor_name: doctor?.name || '', eventTypeId: doctor?.eventTypeId ?? null,\n  patient_email, patient_phone10, identity, bookingUid, confirmed, timeZone, newStart, slotQueryDate, slotQueryEndDate,\n  cancellationReason, reschedulingReason\n} }];"
+      },
+      "id": "df9405d3-e698-4fa3-8cd3-c14f4794df06",
+      "name": "Validate Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -416,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.routeKey }}",
+                    "rightValue": "_find_booking",
+                    "operator": {
+                      "type": "string",
+                      "operation": "endsWith"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "find_booking"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.routeKey }}",
+                    "rightValue": "_cancel_appointment",
+                    "operator": {
+                      "type": "string",
+                      "operation": "endsWith"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "cancel_appointment"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.routeKey }}",
+                    "rightValue": "_reschedule_appointment",
+                    "operator": {
+                      "type": "string",
+                      "operation": "endsWith"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "reschedule_appointment"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.routeKey }}",
+                    "rightValue": "invalid",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "invalid"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "2d2c1bb3-5177-43a7-9d10-b9f1d17feda5",
+      "name": "Route Action & Doctor",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        -160,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// MATCH_OWNER (2026-11-24): email when given, otherwise the caller's number (last 10 digits)\nconst digits10 = (x) => String(x ?? '').replace(/[^0-9]/g, '').slice(-10);\nconst ownsBooking = (b, req) => {\n  const att = Array.isArray(b.attendees) ? b.attendees : [];\n  if (req.identity === 'email') return att.some(a => String(a.email || a.displayEmail || '').trim().toLowerCase() === req.patient_email.toLowerCase());\n  const phones = att.map(a => a.phoneNumber).concat([b.bookingFieldsResponses?.attendeePhoneNumber, b.responses?.attendeePhoneNumber]);\n  return !!req.patient_phone10 && phones.some(p => digits10(p) === req.patient_phone10);\n};\nconst req = $('Validate Input').first().json;\nconst res = $json;\nif (!req.ok) return [{json:{ok:false,httpStatus:400,message:req.message,errors:req.errors}}];\nif (res?.error || res?.status !== 'success' || !Array.isArray(res?.data)) {\n  const msg = res?.message || res?.error?.message || 'Cal.com booking lookup failed. Check the API key, permissions, and response.';\n  return [{json:{ok:false,httpStatus:502,action:'find_booking',doctor_id:req.doctor_id,doctor_name:req.doctor_name,message:msg,details:res?.error || res}}];\n}\nconst wantedEmail = req.patient_email.toLowerCase();\nconst wantedEvent = Number(req.eventTypeId);\nconst bookings = res.data.filter(b => Number(b.eventTypeId) === wantedEvent && ownsBooking(b, req) && !['cancelled','canceled','rejected','declined'].includes(String(b.status || '').toLowerCase())).map(b => ({booking_uid:b.uid, doctor_id:req.doctor_id, doctor_name:req.doctor_name, patient_email:req.patient_email, title:b.title || 'Appointment', start:b.start, end:b.end, status:b.status, eventTypeId:b.eventTypeId}));\nreturn [{json:{ok:true,httpStatus:200,action:'find_booking',doctor_id:req.doctor_id,doctor_name:req.doctor_name,patient_email:req.patient_email,booking_count:bookings.length,bookings,message:bookings.length ? 'Read the matching appointment day and time to the caller in one short sentence and ask which one if there are several. Use the booking_uid of the one they choose.' : (req.identity === 'phone' ? 'No upcoming appointment with this doctor for the number the caller is calling from. Ask if they booked it with the other doctor. If the booking belongs to SOMEONE ELSE (a friend or family member), do NOT ask for an email or any other details: say kindly that for safety a booking can only be changed from the phone number it was made with, so that person should call from their own number. Only if the caller says they booked it THEMSELVES from another number of their own, ask for the email they used.' : 'No upcoming appointment matched this email and doctor.')}}];"
+      },
+      "id": "352a1993-00e1-4a10-90dc-561e9b0076c9",
+      "name": "Format Booking Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        400,
+        -128
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// MATCH_OWNER (2026-11-24): email when given, otherwise the caller's number (last 10 digits)\nconst digits10 = (x) => String(x ?? '').replace(/[^0-9]/g, '').slice(-10);\nconst ownsBooking = (b, req) => {\n  const att = Array.isArray(b.attendees) ? b.attendees : [];\n  if (req.identity === 'email') return att.some(a => String(a.email || a.displayEmail || '').trim().toLowerCase() === req.patient_email.toLowerCase());\n  const phones = att.map(a => a.phoneNumber).concat([b.bookingFieldsResponses?.attendeePhoneNumber, b.responses?.attendeePhoneNumber]);\n  return !!req.patient_phone10 && phones.some(p => digits10(p) === req.patient_phone10);\n};\nconst req = $('Validate Input').first().json;\nconst res = $json;\nfunction bad(message, status=403) { return [{json:{...req,ok:false,httpStatus:status,routeKey:'invalid',message}}]; }\nif (!req.ok) return bad(req.message || 'Input is invalid.', 400);\nif (res?.error || res?.status !== 'success' || !res?.data || typeof res.data !== 'object' || Array.isArray(res.data)) return bad('No appointment was found with that booking id. No change was made. Use find_booking first and copy its booking_uid.', 404);\nconst b = res.data;\nif (String(b.uid || '') !== String(req.bookingUid)) return bad('Booking UID does not match. No change was made.');\nif (Number(b.eventTypeId) !== Number(req.eventTypeId)) return bad('This booking does not belong to the selected doctor. No change was made.');\nconst attendees = Array.isArray(b.attendees) ? b.attendees : [];\nif (!ownsBooking(b, req)) return bad(req.identity === 'phone' ? 'This appointment was not booked with the number the caller is calling from. No change was made.' : 'The booking email does not match patient_email. No change was made.');\nif (['cancelled','canceled','rejected','declined'].includes(String(b.status || '').toLowerCase())) return bad('This appointment is already cancelled or inactive. No change was made.', 409);\nconst suffix = req.action === 'cancel_appointment' ? 'cancel_verified' : 'reschedule_verified';\nreturn [{json:{...req,ok:true,httpStatus:200,routeKey:`${req.doctor_id}_${suffix}`,verifiedBooking:{uid:b.uid,title:b.title,start:b.start,end:b.end,status:b.status,eventTypeId:b.eventTypeId}}}];"
+      },
+      "id": "7667fb73-9b41-41a4-b987-e4cb7165a352",
+      "name": "Verify Booking Owner & Doctor",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        400,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.routeKey }}",
+                    "rightValue": "_cancel_verified",
+                    "operator": {
+                      "type": "string",
+                      "operation": "endsWith"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "cancel_verified"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.routeKey }}",
+                    "rightValue": "_reschedule_verified",
+                    "operator": {
+                      "type": "string",
+                      "operation": "endsWith"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "reschedule_verified"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.routeKey }}",
+                    "rightValue": "invalid",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "invalid"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "7b85e5f1-6e18-493b-a381-5863edc7b0f0",
+      "name": "Route Verified Action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        656,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const req = $('Validate Input').first().json;\nconst res = $json;\nfunction bad(message, status=409) { return [{json:{...req,ok:false,httpStatus:status,routeKey:'invalid',message}}]; }\nif (!req.ok || req.action !== 'reschedule_appointment') return bad('Invalid rescheduling request.',400);\nif (res?.error || res?.status !== 'success' || !res?.data) return bad(res?.message || res?.error?.message || 'Cal.com availability lookup failed. No reschedule was made.',502);\nconst starts = [];\nfunction walk(v) {\n  if (Array.isArray(v)) { for (const x of v) walk(x); return; }\n  if (v && typeof v === 'object') {\n    if (typeof v.start === 'string' && !Number.isNaN(Date.parse(v.start))) starts.push(v.start);\n    for (const [k,x] of Object.entries(v)) if (k !== 'start') walk(x);\n  }\n}\nwalk(res.data);\nconst target = Date.parse(req.newStart);\nconst available = starts.some(s => Math.abs(Date.parse(s)-target) < 1000);\nif (!available) return bad('The requested time was not returned as an available slot. Offer an available slot and ask the patient to confirm it. No reschedule was made.');\nreturn [{json:{...req,ok:true,httpStatus:200,routeKey:`${req.doctor_id}_reschedule_ready`,availableSlotStart:req.newStart}}];"
+      },
+      "id": "9d11c7e2-2bd9-4799-bbb5-b1708448c388",
+      "name": "Verify Requested Slot",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1216,
+        528
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.routeKey }}",
+                    "rightValue": "_reschedule_ready",
+                    "operator": {
+                      "type": "string",
+                      "operation": "endsWith"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "reschedule_ready"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.routeKey }}",
+                    "rightValue": "invalid",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "invalid"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "c6747878-828a-4392-92b0-e80567752d24",
+      "name": "Route Slot Check",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1456,
+        528
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const req = $('Validate Input').first().json;\nconst res = $json;\nif (res?.error || res?.status !== 'success') {\n  return [{json:{ok:false,httpStatus:502,action:req.action,doctor_id:req.doctor_id,doctor_name:req.doctor_name,patient_email:req.patient_email,booking_uid:req.bookingUid,message:res?.message || res?.error?.message || `Cal.com did not confirm ${req.action}. Do not tell the patient it succeeded.`,details:res?.error || res}}];\n}\nconst d = res.data || {};\nif (req.action === 'cancel_appointment') return [{json:{ok:true,httpStatus:200,action:req.action,doctor_id:req.doctor_id,doctor_name:req.doctor_name,patient_email:req.patient_email,booking_uid:req.bookingUid,message:'Cal.com confirmed cancellation.',result:d}}];\nreturn [{json:{ok:true,httpStatus:200,action:req.action,doctor_id:req.doctor_id,doctor_name:req.doctor_name,patient_email:req.patient_email,previous_booking_uid:req.bookingUid,new_booking_uid:d.uid || d.rescheduledToUid || null,new_start:req.newStart,message:'Cal.com confirmed rescheduling.',result:d}}];"
+      },
+      "id": "573fb11f-985d-4392-a02d-642e2428abe3",
+      "name": "Format Mutation Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1984,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": "={{ $json.httpStatus || 200 }}"
+        }
+      },
+      "id": "b847e365-e273-467e-9ab0-e0645acbef18",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        2256,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ 'https://api.cal.com/v2/bookings?status=upcoming&limit=100&eventTypeId=' + $json.eventTypeId + ($json.identity === 'email' ? '&attendeeEmail=' + encodeURIComponent($json.patient_email) : '') }}",
+        "sendQuery": false,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "status",
+              "value": "upcoming"
+            },
+            {
+              "name": "attendeeEmail",
+              "value": "={{ $json.patient_email }}"
+            },
+            {
+              "name": "eventTypeId",
+              "value": "={{ $('Validate Input').first().json.eventTypeId }}"
+            },
+            {
+              "name": "limit",
+              "value": "100"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "cal-api-version",
+              "value": "2026-05-01"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            },
+            {
+              "name": "Authorization",
+              "value": "={{ $('Load Clinic').first().json.result.auth || '' }}"
+            }
+          ]
+        },
+        "options": {
+          "response": {}
+        },
+        "authentication": "none"
+      },
+      "id": "87a26606-7f62-4221-9ab7-55c40418e683",
+      "name": "Find Upcoming Bookings",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        144,
+        -48
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "url": "={{ 'https://api.cal.com/v2/bookings/' + encodeURIComponent($json.bookingUid) }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "cal-api-version",
+              "value": "2026-02-25"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            },
+            {
+              "name": "Authorization",
+              "value": "={{ $('Load Clinic').first().json.result.auth || '' }}"
+            }
+          ]
+        },
+        "options": {
+          "response": {}
+        },
+        "authentication": "none"
+      },
+      "id": "930007c1-262c-481a-a7a4-26f47e1a7c54",
+      "name": "Get Booking",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        144,
+        448
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://api.cal.com/v2/bookings/' + encodeURIComponent($('Validate Input').first().json.bookingUid) + '/cancel' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "cal-api-version",
+              "value": "2026-02-25"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Authorization",
+              "value": "={{ $('Load Clinic').first().json.result.auth || '' }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ ({ cancellationReason: $('Validate Input').first().json.cancellationReason, cancelSubsequentBookings: false }) }}",
+        "options": {
+          "response": {}
+        },
+        "authentication": "none"
+      },
+      "id": "12b684f0-54fc-4a1a-8928-717b5994edb8",
+      "name": "Cancel Appointment",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        256
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "url": "https://api.cal.com/v2/slots",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "eventTypeId",
+              "value": "={{ $('Validate Input').first().json.eventTypeId }}"
+            },
+            {
+              "name": "start",
+              "value": "={{ $json.slotQueryDate }}"
+            },
+            {
+              "name": "end",
+              "value": "={{ $json.slotQueryEndDate }}"
+            },
+            {
+              "name": "timeZone",
+              "value": "={{ $json.timeZone }}"
+            },
+            {
+              "name": "format",
+              "value": "range"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "cal-api-version",
+              "value": "2024-09-04"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            },
+            {
+              "name": "Authorization",
+              "value": "={{ $('Load Clinic').first().json.result.auth || '' }}"
+            }
+          ]
+        },
+        "options": {
+          "response": {}
+        },
+        "authentication": "none"
+      },
+      "id": "9e5171fb-99f2-4671-a6eb-be28ebd04177",
+      "name": "Check New Slot Availability",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        608
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://api.cal.com/v2/bookings/' + encodeURIComponent($('Validate Input').first().json.bookingUid) + '/reschedule' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "cal-api-version",
+              "value": "2026-02-25"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Authorization",
+              "value": "={{ $('Load Clinic').first().json.result.auth || '' }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ ({ start: $('Validate Input').first().json.newStart, reschedulingReason: $('Validate Input').first().json.reschedulingReason }) }}",
+        "options": {
+          "response": {}
+        },
+        "authentication": "none"
+      },
+      "id": "16cf3712-ef30-47ec-91f9-6426c647fc0d",
+      "name": "Reschedule Appointment",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1744,
+        608
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "ac27e949-d71c-4a1a-9bf4-d9796629e18a",
+      "name": "Load Clinic",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -546,
+        372
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "a5ewCFSaKx5iFavw",
+          "name": "WA Postgres (whatsapp_automation)."
+        }
+      },
+      "alwaysOutputData": true,
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_voice_clinic($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ clinic_slug: String((($json.body || {}).clinic_slug ?? ($json.query || {}).clinic_slug) ?? '').trim(), doctor: String((($json.body || {}).doctor_id ?? ($json.body || {}).doctor ?? ($json.query || {}).doctor_id) ?? '') }) ] }}"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook — Cancellation & Rescheduling": {
+      "main": [
+        [
+          {
+            "node": "Load Clinic",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Input": {
+      "main": [
+        [
+          {
+            "node": "Route Action & Doctor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Action & Doctor": {
+      "main": [
+        [
+          {
+            "node": "Find Upcoming Bookings",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get Booking",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get Booking",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Booking Results": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Booking Owner & Doctor": {
+      "main": [
+        [
+          {
+            "node": "Route Verified Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Verified Action": {
+      "main": [
+        [
+          {
+            "node": "Cancel Appointment",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Check New Slot Availability",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Requested Slot": {
+      "main": [
+        [
+          {
+            "node": "Route Slot Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Slot Check": {
+      "main": [
+        [
+          {
+            "node": "Reschedule Appointment",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Mutation Result": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Upcoming Bookings": {
+      "main": [
+        [
+          {
+            "node": "Format Booking Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Booking": {
+      "main": [
+        [
+          {
+            "node": "Verify Booking Owner & Doctor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cancel Appointment": {
+      "main": [
+        [
+          {
+            "node": "Format Mutation Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check New Slot Availability": {
+      "main": [
+        [
+          {
+            "node": "Verify Requested Slot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reschedule Appointment": {
+      "main": [
+        [
+          {
+            "node": "Format Mutation Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Clinic": {
+      "main": [
+        [
+          {
+            "node": "Validate Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all"
+  },
+  "staticData": null,
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "nodeGroups": [],
+  "pinData": {},
+  "versionId": "a35f3ce5-eb8f-47c7-bd6b-9315eed495e9",
+  "versionCounter": 27,
+  "triggerCount": 1,
+  "sourceWorkflowId": null,
+  "tags": [],
+  "versionMetadata": {
+    "name": null,
+    "description": null
+  }
+}

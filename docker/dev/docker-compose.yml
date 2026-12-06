@@ -1,0 +1,48 @@
+# DEV database for the clinic WhatsApp automation (Windows + Docker Desktop).
+# n8n keeps running the way it does today (npx, its own SQLite DB) — this does NOT touch it.
+#
+#   cd docker\dev
+#   copy .env.example .env      (then edit .env and set a strong password)
+#   docker compose up -d
+#
+# First start runs db/001..004 automatically (empty volume only).
+name: clinic-wa-dev
+
+services:
+  wa-postgres:
+    image: postgres:17.6-alpine
+    container_name: wa-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: whatsapp_automation
+      POSTGRES_USER: wa_owner
+      POSTGRES_PASSWORD: ${WA_OWNER_PASSWORD:?Set WA_OWNER_PASSWORD in docker/dev/.env}
+      TZ: Asia/Kolkata
+      PGTZ: Asia/Kolkata
+    ports:
+      - "127.0.0.1:5433:5432"        # local only; 5433 avoids clashing with any other PostgreSQL
+    volumes:
+      - wa_pgdata:/var/lib/postgresql/data
+      - ../../db/001_schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
+      - ../../db/002_functions.sql:/docker-entrypoint-initdb.d/002_functions.sql:ro
+      - ../../db/002b_ai_receptionist.sql:/docker-entrypoint-initdb.d/002b_ai_receptionist.sql:ro
+      - ../../db/003_seed.sql:/docker-entrypoint-initdb.d/003_seed.sql:ro
+      - ../../db/004_security.sql:/docker-entrypoint-initdb.d/004_security.sql:ro
+      # 2026-12-01 (audit #16): the rest of the ordered list (same order as tools/migrate.mjs)
+      - ../../db/005_fix_template_emoji.sql:/docker-entrypoint-initdb.d/005_fix_template_emoji.sql:ro
+      - ../../db/006_dashboard_role.sql:/docker-entrypoint-initdb.d/006_dashboard_role.sql:ro
+      - ../../db/007_doctor_status.sql:/docker-entrypoint-initdb.d/007_doctor_status.sql:ro
+      - ../../db/008_appointment_name.sql:/docker-entrypoint-initdb.d/008_appointment_name.sql:ro
+      - ../../db/009_owner_alert_template.sql:/docker-entrypoint-initdb.d/009_owner_alert_template.sql:ro
+      - ../../db/010_owner_alerts.sql:/docker-entrypoint-initdb.d/010_owner_alerts.sql:ro
+      - ../../db/011_p2_fixes.sql:/docker-entrypoint-initdb.d/011_p2_fixes.sql:ro
+      - ../../db/012_voice_multiclinic.sql:/docker-entrypoint-initdb.d/012_voice_multiclinic.sql:ro
+      - ../../db/013_auto_visit_done.sql:/docker-entrypoint-initdb.d/013_auto_visit_done.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wa_owner -d whatsapp_automation"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+volumes:
+  wa_pgdata:

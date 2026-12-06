@@ -1,0 +1,344 @@
+{
+  "name": "WA-07 Template Submission (per clinic)",
+  "nodes": [
+    {
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## WA-07 Template Submission\nSubmits a clinic's DRAFT / REJECTED templates to Meta for approval\n(`POST /{waba-id}/message_templates`). Each clinic's WhatsApp account needs its own approved copy.\n\n- **Run Submission** (manual) = pilot clinic, TEST number.\n- As a sub-workflow: input `{ clinic_slug, environment: \"TEST_API\" | \"LIVE\", only?: [names] }`.\n\nSuccess → template becomes PENDING with Meta's id. Approval arrives later: run WA-90 (sync) or WA-03 template webhooks.\nMeta's sample templates are never submitted. Nothing is sent to patients.",
+        "width": 560,
+        "height": 300
+      },
+      "id": "6fc2f3b2-2ff4-4112-ab60-99639958f82e",
+      "position": [
+        0,
+        -600
+      ]
+    },
+    {
+      "name": "Run Submission",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "parameters": {},
+      "id": "8ddd6114-5ae5-4884-a3a6-260a12b196d6",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Start (sub-workflow)",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "b234588a-71a1-472b-a57d-e6b154bd0334",
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "name": "Target",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Manual run = the pilot clinic's TEST number. Called as a sub-workflow, the caller passes\n// { clinic_slug | clinic_id, environment, only?: [template names] }.\nconst i = $input.first().json || {};\nconst viaManual = !i.clinic_slug && !i.clinic_id;\nreturn [{ json: { clinic_slug: viaManual ? 'pilot-clinic' : (i.clinic_slug || null), clinic_id: i.clinic_id || null,\n                  environment: String(i.environment || 'TEST_API').toUpperCase(), only: Array.isArray(i.only) ? i.only : undefined } }];"
+      },
+      "notesInFlow": false,
+      "id": "ef334a8c-cebf-43f2-a0ec-3de6ea990d86",
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "name": "Templates To Submit",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_templates_to_submit($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json) ] }}"
+        }
+      },
+      "id": "d248b34d-fdc7-4a02-a810-d604778968a6",
+      "position": [
+        520,
+        0
+      ]
+    },
+    {
+      "name": "Split Templates",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const r = $input.first().json.result || {};\nif (!r.ok) throw new Error('Cannot submit templates: ' + (r.error || 'unknown') + '. Connect the clinic WhatsApp number first (platform action register_whatsapp).');\nreturn (r.templates || []).map((t) => ({ json: { ...t, environment: r.environment } }));"
+      },
+      "notesInFlow": false,
+      "id": "e9b4a3a8-d98c-469f-a9a0-d54f072df852",
+      "position": [
+        780,
+        0
+      ]
+    },
+    {
+      "name": "Which Sender",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 2,
+        "output": "={{ $json.environment === 'LIVE' ? 1 : 0 }}"
+      },
+      "id": "752eec34-eccf-4bc6-a8fd-98e74bf5b586",
+      "position": [
+        1040,
+        0
+      ]
+    },
+    {
+      "name": "Submit to Meta (TEST)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "credentials": {
+        "whatsAppApi": {
+          "id": "__CRED_WA_TEST__",
+          "name": "WA – TEST sender"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "whatsAppApi",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 20000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "79aa54da-56e3-4ab1-a0b5-9076fea5ca61",
+      "position": [
+        1300,
+        -200
+      ]
+    },
+    {
+      "name": "Submit to Meta (LIVE)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "credentials": {
+        "whatsAppApi": {
+          "id": "__CRED_WA_LIVE__",
+          "name": "WA – LIVE sender"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "whatsAppApi",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 20000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "adbd5bff-d662-4f84-a417-1ee1a2aaa690",
+      "position": [
+        1300,
+        200
+      ]
+    },
+    {
+      "name": "Submission Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// One Meta response per submitted template, in the same order (HTTP node keeps all items on one output).\nconst src = $('Split Templates').all();\nreturn $input.all().map((it, i) => {\n  const res = it.json || {};\n  const t = src[i] ? src[i].json : {};\n  const body = (typeof res.body === 'string') ? (() => { try { return JSON.parse(res.body); } catch { return {}; } })() : (res.body || {});\n  const ok = Number(res.statusCode) >= 200 && Number(res.statusCode) < 300 && body.id;\n  const e = body.error || res.error || {};\n  return { json: { template_id: t.template_id, template_name: t.body?.name || null,\n    meta_template_id: ok ? String(body.id) : null, status: ok ? (body.status || 'PENDING') : null,\n    error: ok ? null : String(e.error_user_msg || e.error_user_title || e.message || ('HTTP ' + (res.statusCode ?? 'no response'))).slice(0, 400) } };\n});"
+      },
+      "notesInFlow": false,
+      "id": "c2ac4024-94e0-420b-a9b1-9f9d745a5ff5",
+      "position": [
+        1560,
+        0
+      ]
+    },
+    {
+      "name": "Record Submission",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_record_template_submission($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json) ] }}"
+        }
+      },
+      "id": "7a0a83d5-f641-43b6-a5ec-19fbf2969d1e",
+      "position": [
+        1820,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Run Submission": {
+      "main": [
+        [
+          {
+            "node": "Target",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start (sub-workflow)": {
+      "main": [
+        [
+          {
+            "node": "Target",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Target": {
+      "main": [
+        [
+          {
+            "node": "Templates To Submit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Templates To Submit": {
+      "main": [
+        [
+          {
+            "node": "Split Templates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Templates": {
+      "main": [
+        [
+          {
+            "node": "Which Sender",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Which Sender": {
+      "main": [
+        [
+          {
+            "node": "Submit to Meta (TEST)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Submit to Meta (LIVE)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Submit to Meta (TEST)": {
+      "main": [
+        [
+          {
+            "node": "Submission Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Submit to Meta (LIVE)": {
+      "main": [
+        [
+          {
+            "node": "Submission Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Submission Result": {
+      "main": [
+        [
+          {
+            "node": "Record Submission",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": false,
+    "errorWorkflow": "__WF_WA-04__"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "clinicAutomationKey": "WA-07",
+    "folder": "00 - CORE"
+  }
+}

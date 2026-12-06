@@ -1,0 +1,533 @@
+{
+  "name": "WA-93 Rescheduling Test Generator",
+  "nodes": [
+    {
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## WA-93 Rescheduling test (DRY_RUN)\nScenarios 7, 8, 20: new booking uid replaces old → reschedule message once → old jobs cancelled, new jobs created → late event for the old booking ignored.",
+        "width": 460,
+        "height": 170
+      },
+      "id": "07d5151d-cd38-49af-afa0-cdaa52c3ac76",
+      "position": [
+        0,
+        -400
+      ]
+    },
+    {
+      "name": "Run Test",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "parameters": {},
+      "id": "139be350-b257-47df-ab48-4773208bb4cc",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Environment Guard",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_health_snapshot($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({}) ] }}"
+        }
+      },
+      "id": "33aed18d-d1e1-4dda-a2cf-b53c4ebfa1a2",
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "name": "Test Guard",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const s = $input.first().json.result || {};\nif (s.environment !== 'DRY_RUN') {\n  throw new Error('Test generators only run when wa.automation_settings.messaging_environment = DRY_RUN (current: ' + s.environment + ').');\n}\n// Test generators run against the PILOT clinic (slug pilot-clinic) and its TEST_API number.\nconst pilot = (s.clinics || []).find((c) => c.slug === 'pilot-clinic');\nif (!pilot) throw new Error('Pilot clinic (slug pilot-clinic) not found. Run db/003_seed.sql.');\nconst acc = (s.accounts || []).find((a) => a.clinic_id === pilot.clinic_id && a.environment === 'TEST_API');\nconst stamp = new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14);\nreturn [{ json: { run_id: 'run_' + stamp + '_' + $execution.id, environment: s.environment,\n                  clinic_id: pilot.clinic_id, phone_number_id: acc ? acc.phone_number_id : null } }];"
+      },
+      "notesInFlow": false,
+      "id": "1e8b606a-133c-49bf-a105-c1bacde104b2",
+      "position": [
+        520,
+        0
+      ]
+    },
+    {
+      "name": "Purge Old Test Data",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_purge_test_data($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({}) ] }}"
+        }
+      },
+      "id": "5218255b-f393-4342-ac3d-425697a8ee42",
+      "position": [
+        780,
+        0
+      ]
+    },
+    {
+      "name": "Test Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Synthetic canonical bookings. is_test=true rows are the only rows test helpers may modify or purge.\nconst guard = $('Test Guard').first().json;\nconst run = guard.run_id;\nconst t0 = Date.now();\nconst iso = (ms) => new Date(Math.floor(ms / 60000) * 60000).toISOString();\nconst later = (min) => new Date(t0 + min * 60000).toISOString();\nconst start = t0 + 26 * 3600e3;\nconst base = {\n  trigger_event: 'BOOKING_CREATED', booking_uid: 'test_' + run, event_type_id: 7242057,\n  start: iso(start), end: iso(start + 30 * 60000), timezone: 'Asia/Kolkata', booking_status: 'accepted',\n  attendee_name: 'Test Patient', attendee_email: 'test.patient@example.com', attendee_phone: '+919876543210',\n  whatsapp_consent: true, source_updated_at: new Date(t0).toISOString(), is_test: true,\n};\nconst newStart = start + 48 * 3600e3;\nreturn [{ json: {\n  run_id: run, now_unix: String(Math.floor(t0 / 1000)), base,\n  clinic_id: guard.clinic_id ?? null, phone_number_id: guard.phone_number_id ?? null,\n  cancel:          { ...base, trigger_event: 'BOOKING_CANCELLED', booking_status: 'cancelled', source_updated_at: later(1) },\n  cancel_again:    { ...base, trigger_event: 'BOOKING_CANCELLED', booking_status: 'cancelled', source_updated_at: later(2) },\n  resched_new:     { ...base, trigger_event: 'BOOKING_RESCHEDULED', booking_uid: base.booking_uid + '_r', rescheduled_from_uid: base.booking_uid,\n                     start: iso(newStart), end: iso(newStart + 30 * 60000), source_updated_at: later(1) },\n  resched_old_evt: { ...base, trigger_event: 'BOOKING_CANCELLED', booking_status: 'cancelled', rescheduled_to_uid: base.booking_uid + '_r', source_updated_at: later(2) },\n  stale:           { ...base, trigger_event: 'BOOKING_CANCELLED', booking_status: 'cancelled', source_updated_at: new Date(t0 - 3600e3).toISOString() },\n  bad_phone:       { ...base, booking_uid: base.booking_uid + '_badphone', attendee_phone: '12345', attendee_email: 'bad.phone@example.com', attendee_name: 'Bad Phone Test' },\n  no_consent:      { ...base, booking_uid: base.booking_uid + '_noconsent', attendee_phone: '+919800000001', attendee_email: 'no.consent@example.com',\n                     attendee_name: 'No Consent Test', whatsapp_consent: null },\n  optout_booking:  { ...base, booking_uid: base.booking_uid + '_optout' },\n} }];"
+      },
+      "notesInFlow": false,
+      "id": "1743d493-6380-460a-a227-6170a265dc4f",
+      "position": [
+        1040,
+        0
+      ]
+    },
+    {
+      "name": "Apply State (new booking)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_apply_booking_state($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($('Test Data').first().json.base) ] }}"
+        }
+      },
+      "id": "145271a9-e314-4c22-a99b-d091ec83ec38",
+      "position": [
+        1300,
+        0
+      ]
+    },
+    {
+      "name": "To WA-10",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Same input shape WA-01 gives WA-10/11/12, but forced to DRY_RUN.\nreturn [{ json: { state: $input.first().json.result, event_id: null, force_environment: 'DRY_RUN' } }];"
+      },
+      "notesInFlow": false,
+      "id": "c7d85a63-c6f7-447c-ab87-eafa9f440d58",
+      "position": [
+        1560,
+        0
+      ]
+    },
+    {
+      "name": "Run WA-10",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__WF_WA-10__"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "alwaysOutputData": true,
+      "id": "cd5fec95-cf7a-40b6-a497-cd9843d46702",
+      "position": [
+        1820,
+        0
+      ]
+    },
+    {
+      "name": "Apply State (rescheduled booking)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_apply_booking_state($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($('Test Data').first().json.resched_new) ] }}"
+        }
+      },
+      "id": "3d8d616a-3be4-4a55-af75-a4c2d1480291",
+      "position": [
+        2080,
+        0
+      ]
+    },
+    {
+      "name": "To WA-12",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Same input shape WA-01 gives WA-10/11/12, but forced to DRY_RUN.\nreturn [{ json: { state: $input.first().json.result, event_id: null, force_environment: 'DRY_RUN' } }];"
+      },
+      "notesInFlow": false,
+      "id": "c7fab3b6-a5b9-48a1-ab04-0cc232e03fb7",
+      "position": [
+        2340,
+        0
+      ]
+    },
+    {
+      "name": "Run WA-12",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__WF_WA-12__"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "alwaysOutputData": true,
+      "id": "d92b0a58-d6a5-4f75-a598-24b25e097208",
+      "position": [
+        2600,
+        0
+      ]
+    },
+    {
+      "name": "Apply State (old booking event)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_apply_booking_state($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($('Test Data').first().json.resched_old_evt) ] }}"
+        }
+      },
+      "id": "157b1b30-5e3c-4b5d-abf8-4aad4b924712",
+      "position": [
+        2860,
+        0
+      ]
+    },
+    {
+      "name": "Snapshot (old)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_appointment_snapshot($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ booking_uid: $('Test Data').first().json.base.booking_uid }) ] }}"
+        }
+      },
+      "id": "c291d7cb-3f59-4e2e-ad3a-fefd63b955f3",
+      "position": [
+        3120,
+        0
+      ]
+    },
+    {
+      "name": "Snapshot (new)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_appointment_snapshot($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ booking_uid: $('Test Data').first().json.resched_new.booking_uid }) ] }}"
+        }
+      },
+      "id": "01acc4fa-6633-45a3-a20c-f3c05e8d4d49",
+      "position": [
+        3380,
+        0
+      ]
+    },
+    {
+      "name": "Assert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const run = $('Test Data').first().json.run_id; const out = [];\nconst t = (scenario, pass, details) => out.push({ json: { run_id: run, scenario, environment: 'DRY_RUN', result: pass ? 'PASS' : 'FAIL', details } });\nconst r = $('Apply State (rescheduled booking)').first().json.result;\nconst oe = $('Apply State (old booking event)').first().json.result;\nconst so = $('Snapshot (old)').first().json.result;\nconst sn = $('Snapshot (new)').first().json.result;\nconst rm = (sn.messages || []).filter((m) => m.type === 'appointment_rescheduled');\nt('07 Appointment rescheduled', r.action === 'send_reschedule' && so.appointment?.status === 'rescheduled' && sn.appointment?.status === 'confirmed',\n  { action: r.action, old: so.appointment?.status, new: sn.appointment?.status });\nt('07b Reschedule message once (DRY_RUN)', rm.length === 1 && rm[0].status === 'dry_run', rm);\nt('08 Old jobs cancelled, new jobs created', (so.jobs || []).every((j) => j.status === 'cancelled') && (sn.jobs || []).filter((j) => j.status === 'pending').length === 2,\n  { old: so.jobs, new: sn.jobs });\nt('20 Late event for the old booking ignored', oe.action === 'none', { action: oe.action, reason: oe.reason });\nreturn out;"
+      },
+      "notesInFlow": false,
+      "id": "adc81b0b-f739-431f-ace1-70f1598a776f",
+      "position": [
+        3640,
+        0
+      ]
+    },
+    {
+      "name": "Record Test Results",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_record_test_result($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json) ] }}"
+        }
+      },
+      "id": "7cf635a6-209e-4ed5-aee7-a4a48f65a92e",
+      "position": [
+        3900,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Run Test": {
+      "main": [
+        [
+          {
+            "node": "Environment Guard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Environment Guard": {
+      "main": [
+        [
+          {
+            "node": "Test Guard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Test Guard": {
+      "main": [
+        [
+          {
+            "node": "Purge Old Test Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Purge Old Test Data": {
+      "main": [
+        [
+          {
+            "node": "Test Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Test Data": {
+      "main": [
+        [
+          {
+            "node": "Apply State (new booking)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply State (new booking)": {
+      "main": [
+        [
+          {
+            "node": "To WA-10",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "To WA-10": {
+      "main": [
+        [
+          {
+            "node": "Run WA-10",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run WA-10": {
+      "main": [
+        [
+          {
+            "node": "Apply State (rescheduled booking)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply State (rescheduled booking)": {
+      "main": [
+        [
+          {
+            "node": "To WA-12",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "To WA-12": {
+      "main": [
+        [
+          {
+            "node": "Run WA-12",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run WA-12": {
+      "main": [
+        [
+          {
+            "node": "Apply State (old booking event)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply State (old booking event)": {
+      "main": [
+        [
+          {
+            "node": "Snapshot (old)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Snapshot (old)": {
+      "main": [
+        [
+          {
+            "node": "Snapshot (new)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Snapshot (new)": {
+      "main": [
+        [
+          {
+            "node": "Assert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assert": {
+      "main": [
+        [
+          {
+            "node": "Record Test Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": false,
+    "errorWorkflow": "__WF_WA-04__"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "clinicAutomationKey": "WA-93",
+    "folder": "04 - TESTING"
+  }
+}

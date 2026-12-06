@@ -1,0 +1,271 @@
+{
+  "name": "WA-25 Patient Data Requests (DPDP)",
+  "nodes": [
+    {
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## WA-25 Patient Data Requests (DPDP)\nPOST /webhook/wa/staff/data-request with Authorization: Bearer <desk or staff token> (the token decides the clinic).\nBody { action: list | export | erase | done | reject | record, request_id, note }\n\nPatients create requests by sending MY DATA / DELETE MY DATA on WhatsApp (WA-05). Erase anonymises the patient in this system; Cal.com bookings are listed to delete there by hand.\nSuccessful runs are not saved (exports contain patient data).",
+        "width": 600,
+        "height": 280
+      },
+      "id": "eb820d87-d04b-428d-ad97-d6a1213faa34",
+      "position": [
+        0,
+        -600
+      ]
+    },
+    {
+      "name": "Front Desk: Data Request",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "4f895e7c-90e9-479a-a313-4dbb24fe63dc",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "wa/staff/data-request",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "7067b822-d4e7-42b8-a89b-0a15a636fad8",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Extract Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const hook = $('Front Desk: Data Request').first().json;\nconst b = (hook.body && typeof hook.body === 'object' && !Array.isArray(hook.body)) ? hook.body : {};\nconst s = (v, n) => String(v ?? '').trim().slice(0, n);\nreturn [{ json: { source: 'desk', signature: (hook.headers || {})['authorization'] || '',\n  request: { action: s(b.action, 20), request_id: s(b.request_id, 20), note: s(b.note, 500), actor: s(b.actor, 80) || 'front desk',\n             phone: s(b.phone, 20), kind: s(b.kind, 30), source: s(b.source, 20) } } }];"
+      },
+      "notesInFlow": false,
+      "id": "7662b7d8-9b78-46a7-a606-91860f8bbdbf",
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "name": "Verify Desk Token",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_verify_signature($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ source: 'desk', signature: $json.signature }) ] }}"
+        }
+      },
+      "id": "dfb7294b-cb14-4bd6-a0be-59f26c994d1b",
+      "position": [
+        520,
+        0
+      ]
+    },
+    {
+      "name": "Token Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b77cd4e8-3a49-45d7-a348-928683f62836",
+              "leftValue": "={{ !!($json.result.valid === true) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "bfe84670-3421-4fb2-a7df-98f892688047",
+      "position": [
+        780,
+        0
+      ]
+    },
+    {
+      "name": "Reject (401)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ ({ ok: false, error: 'unauthorized' }) }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "3ff1a8bc-c438-46bf-ab49-6535c96162bd",
+      "position": [
+        1040,
+        200
+      ]
+    },
+    {
+      "name": "Request Body",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// clinic_id comes from the verified token, never from the request body\nreturn [{ json: { ...$('Extract Request').first().json.request, clinic_id: $('Verify Desk Token').first().json.result.clinic_id } }];"
+      },
+      "notesInFlow": false,
+      "id": "ad7cdf82-2a70-4010-a606-ae69402de528",
+      "position": [
+        1040,
+        0
+      ]
+    },
+    {
+      "name": "Act on Request",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_data_request_action($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json) ] }}"
+        }
+      },
+      "id": "04204d82-7fb7-44ae-a83b-f022684d782b",
+      "position": [
+        1300,
+        0
+      ]
+    },
+    {
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.result }}",
+        "options": {
+          "responseCode": "={{ $json.result.ok ? 200 : 400 }}"
+        }
+      },
+      "id": "a4010b0e-3348-4a52-a7cc-d73230899b89",
+      "position": [
+        1560,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Front Desk: Data Request": {
+      "main": [
+        [
+          {
+            "node": "Extract Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Request": {
+      "main": [
+        [
+          {
+            "node": "Verify Desk Token",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Desk Token": {
+      "main": [
+        [
+          {
+            "node": "Token Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Token Valid?": {
+      "main": [
+        [
+          {
+            "node": "Request Body",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject (401)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Request Body": {
+      "main": [
+        [
+          {
+            "node": "Act on Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Act on Request": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": false,
+    "saveDataSuccessExecution": "none",
+    "errorWorkflow": "__WF_WA-04__"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "clinicAutomationKey": "WA-25",
+    "folder": "03 - FOLLOW-UP AUTOMATION"
+  }
+}

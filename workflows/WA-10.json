@@ -1,0 +1,365 @@
+{
+  "name": "WA-10 Appointment Confirmation",
+  "nodes": [
+    {
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## WA-10 Appointment Confirmation\nCalled by WA-01 when `fn_apply_booking_state` returns **send_confirmation** (the booking was verified, re-fetched from Cal.com and de-duplicated there).\n\nContext (template + ordered variables) → WA-02 → mark patient notified → WA-20 creates the 24h + 2h jobs.\nThe message is keyed `confirm:<booking uid>`, so it can never be sent twice.",
+        "width": 520,
+        "height": 220
+      },
+      "id": "b5f719ec-4c38-48a8-a039-9540e48404d1",
+      "position": [
+        0,
+        -400
+      ]
+    },
+    {
+      "name": "Start",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "c02a8cf6-6e02-43c6-ade9-6f3e679164b5",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Confirmation Context",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_message_context($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ appointment_id: $json.state.appointment_id, message_type: 'appointment_confirmation' }) ] }}"
+        }
+      },
+      "id": "c37a13f1-3eee-4af5-a20f-4b87399f9d69",
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "name": "Context OK?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a534b607-6a62-4a8d-a079-82b9a58a45af",
+              "leftValue": "={{ !!($json.result.ok === true) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "257f3627-3049-49d4-af92-d850f8c46701",
+      "position": [
+        520,
+        0
+      ]
+    },
+    {
+      "name": "Engine Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Use the DB context as engine input. A caller may only LOWER the environment (tests force DRY_RUN).\nconst ctx = { ...$json.result };\nconst req = $('Start').first().json.force_environment;\nconst rank = { DRY_RUN: 0, TEST_API: 1, LIVE: 2 };\nif (req && rank[req] !== undefined && rank[req] < (rank[ctx.environment] ?? 0)) ctx.environment = req;\nreturn { json: ctx };"
+      },
+      "notesInFlow": false,
+      "id": "5f90f6b7-dd46-4d1c-a880-72e5347ec9a0",
+      "position": [
+        780,
+        -200
+      ]
+    },
+    {
+      "name": "Send via Message Engine",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__WF_WA-02__"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "ae6f807d-8969-43d7-a8ef-12818fed474f",
+      "position": [
+        1040,
+        -200
+      ]
+    },
+    {
+      "name": "Record Context Failure",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_record_failure($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ workflow_name: 'WA-10 Appointment Confirmation', node_name: 'Confirmation Context', error_class: 'configuration', error_message: String($json.result.error) + ' ' + String($json.result.variables ?? ''), execution_id: $execution.id }) ] }}"
+        }
+      },
+      "id": "62009744-a78c-46da-a0db-eface5144b88",
+      "position": [
+        780,
+        200
+      ]
+    },
+    {
+      "name": "Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const start = $('Start').first().json;\nlet send = null, reminders = null;\ntry { send = $('Send via Message Engine').first().json; } catch (e) { /* not executed */ }\ntry { reminders = $('Create Reminder Jobs').first().json; } catch (e) { /* not executed */ }\nreturn [{ json: { event_id: start.event_id ?? null, appointment_id: start.state?.appointment_id ?? null,\n                  action: start.state?.action ?? null, send, reminders } }];"
+      },
+      "notesInFlow": false,
+      "id": "62d7b6d6-656d-4f39-a631-a0b387f434d6",
+      "position": [
+        2080,
+        0
+      ]
+    },
+    {
+      "name": "Mark Patient Notified",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_mark_notified($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ appointment_id: $('Start').first().json.state.appointment_id, send_status: $json.status }) ] }}"
+        }
+      },
+      "id": "0b4aa223-7081-4eeb-ab73-9d86df9d019a",
+      "position": [
+        1300,
+        -200
+      ]
+    },
+    {
+      "name": "Scheduler Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return [{ json: { appointment_id: $('Start').first().json.state.appointment_id } }];"
+      },
+      "notesInFlow": false,
+      "id": "b6aef077-acda-4cb5-a35d-3b7e358eb471",
+      "position": [
+        1560,
+        0
+      ]
+    },
+    {
+      "name": "Create Reminder Jobs",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__WF_WA-20__"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "260cd9c2-e0f3-409e-a77a-038ad5198b3d",
+      "position": [
+        1820,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Start": {
+      "main": [
+        [
+          {
+            "node": "Confirmation Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Confirmation Context": {
+      "main": [
+        [
+          {
+            "node": "Context OK?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Context OK?": {
+      "main": [
+        [
+          {
+            "node": "Engine Input",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record Context Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Engine Input": {
+      "main": [
+        [
+          {
+            "node": "Send via Message Engine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send via Message Engine": {
+      "main": [
+        [
+          {
+            "node": "Mark Patient Notified",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Patient Notified": {
+      "main": [
+        [
+          {
+            "node": "Scheduler Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Context Failure": {
+      "main": [
+        [
+          {
+            "node": "Scheduler Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scheduler Input": {
+      "main": [
+        [
+          {
+            "node": "Create Reminder Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Reminder Jobs": {
+      "main": [
+        [
+          {
+            "node": "Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": false,
+    "errorWorkflow": "__WF_WA-04__"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "clinicAutomationKey": "WA-10",
+    "folder": "01 - APPOINTMENT AUTOMATION"
+  }
+}

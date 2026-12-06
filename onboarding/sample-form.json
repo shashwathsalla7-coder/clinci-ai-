@@ -1,0 +1,28 @@
+{
+  "clinic": { "name": "ZZ Onboarding Test Clinic", "pronounce": "Zed Zed Clinic", "address": "Plot 1, Test Road, Hyderabad 500001", "landmark": "Near Test Mall",
+    "maps": "https://maps.app.goo.gl/test", "phone": "+91 00000 11111", "email": "test-clinic@example.com", "website": "", "review_link": "https://g.page/r/test/review", "type": "General medicine" },
+  "doctors": [
+    { "spoken": "Dr Anitha", "full": "Dr Anitha Rao, MBBS, MD", "pronounce": "Uh-nee-thaa", "specialty": "General medicine", "languages": "Telugu, English", "slot": "15 min",
+      "fee_new": "500", "fee_follow": "300", "follow_days": "7 days", "mobile": "9000011111", "hours": {} },
+    { "spoken": "Dr. Kiran Kumar", "full": "Dr Kiran Kumar, MBBS, DCH", "specialty": "Paediatrics", "languages": "Telugu, Hindi", "slot": "20 min",
+      "fee_new": "600", "fee_follow": "", "mobile": "", "hours": { "sat": "10:00 AM - 1:00 PM" } }
+  ],
+  "hours": { "mon": "9:00 AM - 1:00 PM, 5:00 PM - 8:00 PM", "tue": "9:00 AM - 1:00 PM, 5:00 PM - 8:00 PM", "wed": "9:00 AM - 1:00 PM", "thu": "9:00 AM - 1:00 PM, 5:00 PM - 8:00 PM",
+    "fri": "9:00 AM - 1:00 PM, 5:00 PM - 8:00 PM", "sat": "9:00 AM - 1:00 PM", "sun": "Closed" },
+  "holidays": "Sankranti 3 days, Diwali", "advance_days": "30 days", "sameday_cutoff": "up to 1 hour before closing",
+  "services": [ { "name": "ECG", "fee": "300", "notes": "no booking needed" }, { "name": "Diabetes check", "fee": "800", "notes": "fasting 10 hours" }, {} ],
+  "not_offered": "No X-ray, no surgery", "payment": "Cash, UPI, Card", "insurance": "No cashless", "tele": "Video consult Rs 400 on WhatsApp",
+  "rules": { "walkin": "Yes, booked patients go first", "arrive": "10 minutes early for BP check", "bring": "Old prescriptions and reports", "late": "10 min grace, then next free slot",
+    "cancel": "Please tell us 2 hours before", "noshow": "", "family": "Yes, use the patient's name", "children": "Yes, a parent must come" },
+  "whatsapp": { "number": "+91 00000 22222", "display_name": "ZZ Test Clinic", "meta_owner": "Test Owner", "style": "friendly", "staff_numbers": "9000033333, 90000 44444, 123",
+    "followup": "hours", "followup_hours": "4", "feedback": true },
+  "voice": { "name": "Priya", "greeting": "", "languages": ["Telugu", "English", "Hindi"], "forward_mode": "busy", "forward_number": "+91 00000 11111", "transfer": "9000033333, 9 AM - 8 PM", "never_say": "prices of other clinics" },
+  "emergency": { "hospital": "Test City Hospital", "hospital_contact": "Main Road, 040-0000000", "handles": "" },
+  "faq": { "parking": "Two-wheeler parking in front", "floor": "Ground floor, wheelchair ok", "pharmacy": "Yes, 9 AM - 9 PM", "labs": "Test Labs next door, home collection yes",
+    "reports": "On WhatsApp in 24 hours", "certificate": "Only after the doctor sees you", "refill": "No, a visit is needed", "waiting": "About 15 minutes",
+    "custom": [ { "q": "Do you treat children?", "a": "Yes, Dr Kiran is a child specialist" }, {}, {} ] },
+  "logins": [ { "name": "Test Owner", "role": "Owner", "mobile": "9000011111" }, { "name": "Front Desk", "role": "Reception", "mobile": "" } ],
+  "privacy": { "grievance_name": "Test Owner", "grievance_contact": "test-clinic@example.com" },
+  "agree": { "live_calendar": true, "no_double": true, "phone_id": true, "own_booking": true, "consent": true, "emergency": true, "alert": true, "no_diagnosis": false, "confirm": true },
+  "signoff": { "name": "Test Owner" }
+}

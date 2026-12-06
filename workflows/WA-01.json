@@ -1,0 +1,1358 @@
+{
+  "name": "WA-01 Event Router (Cal.com)",
+  "nodes": [
+    {
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## WA-01 Event Router (all clinics)\nOne endpoint for every clinic's Cal.com booking webhooks: `POST /webhook/wa/calcom`.\n\n- Verifies `x-cal-signature-256` (HMAC-SHA256 of the raw body, platform webhook secret) in the DB.\n- De-duplicates, answers Cal.com fast.\n- **Event type → doctor → clinic.** Re-fetches the booking with **that clinic's own Cal.com key** (authoritative state).\n- `wa.fn_apply_booking_state` decides: confirmation / cancellation / reschedule / nothing.\n- Unknown event type, suspended clinic or missing Cal.com key → alert + ignored.\n- MEETING_ENDED is logged only. Completion comes from staff (WA-30).\n\nSuccessful executions are not saved (they contain the clinic's Cal.com key).\nReplay a failed event: run the **Replay** trigger with `{ \"event_id\": 123 }`.",
+        "width": 600,
+        "height": 340
+      },
+      "id": "5275d836-b57e-46a8-af82-0dcdc8b2dde6",
+      "position": [
+        0,
+        -600
+      ]
+    },
+    {
+      "name": "Cal.com Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "75a6cf36-4172-4afd-abe8-ac3c3e18e847",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "wa/calcom",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "b0d1fc4e-3f63-4ac5-aa07-58492962ea13",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Raw Body",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "parameters": {
+        "operation": "binaryToPropery",
+        "binaryPropertyName": "data",
+        "destinationKey": "raw_body_b64",
+        "options": {}
+      },
+      "id": "43090827-0d64-469a-ae3a-ae67da3ff781",
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "name": "Extract Signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const hook = $('Cal.com Webhook').first().json;\nconst raw = $input.first().json.raw_body_b64 || '';\nconst h = hook.headers || {};\nreturn [{ json: { source: 'calcom', raw_body_b64: raw, signature: h['x-cal-signature-256'] || '',\n                  webhook_version: h['x-cal-webhook-version'] || null } }];"
+      },
+      "notesInFlow": false,
+      "id": "69caf599-0551-4f5e-ac99-7face7be94f4",
+      "position": [
+        520,
+        0
+      ]
+    },
+    {
+      "name": "Verify Signature",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_verify_signature($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json) ] }}"
+        }
+      },
+      "id": "15f73dde-caa4-45bf-af2c-c1e1a26dad3e",
+      "position": [
+        780,
+        0
+      ]
+    },
+    {
+      "name": "Signature Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "8a3db80e-f9ac-4294-ade2-4cc963a551aa",
+              "leftValue": "={{ !!($json.result.valid === true) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "9e2116cd-606c-4281-ad59-c81409bb5690",
+      "position": [
+        1040,
+        0
+      ]
+    },
+    {
+      "name": "Reject (401)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ ({ ok: false, error: 'invalid signature' }) }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "b4941fc5-8825-4937-ada0-a9cd1d974696",
+      "position": [
+        1300,
+        200
+      ]
+    },
+    {
+      "name": "Normalize Event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Cal.com wraps most events in { triggerEvent, createdAt, payload }, but MEETING_STARTED/ENDED are flat.\nconst body = $('Cal.com Webhook').first().json.body || {};\nconst trigger = String(body.triggerEvent || 'UNKNOWN').toUpperCase();\nconst p = (body.payload && typeof body.payload === 'object') ? body.payload : body;\nconst uid = p.uid || p.bookingUid || null;\nconst eventTypeId = p.eventTypeId ?? p.eventType?.id ?? null;\nconst BOOKING_EVENTS = ['BOOKING_CREATED', 'BOOKING_REQUESTED', 'BOOKING_RESCHEDULED', 'BOOKING_CANCELLED', 'BOOKING_REJECTED', 'BOOKING_PAID'];\n// Stored summary contains NO attendee data.\nconst summary = { triggerEvent: trigger, uid, eventTypeId, startTime: p.startTime || null, endTime: p.endTime || null,\n                  status: p.status || null, rescheduleUid: p.rescheduleUid || p.fromReschedule || null, createdAt: body.createdAt || null };\n// Phone / consent from the webhook form responses, used only if the API response lacks them.\nconst resp = p.responses || {};\nconst val = (x) => (x && typeof x === 'object' && 'value' in x) ? x.value : x;\nconst hint = {\n  attendee_phone: val(resp.attendeePhoneNumber) || val(resp.phone) || p.attendees?.[0]?.phoneNumber || null,\n  whatsapp_consent: val(resp.whatsapp_consent) ?? val(resp.whatsappConsent) ?? null,\n  feedback_consent: val(resp.feedback_consent) ?? val(resp.feedbackConsent) ?? null,\n};\nreturn [{ json: {\n  trigger_event: trigger, booking_uid: uid, event_type_id: eventTypeId,\n  is_booking_event: BOOKING_EVENTS.includes(trigger) && !!uid,\n  is_ping: trigger === 'PING',\n  dedupe_key: trigger + ':' + (uid || 'none') + ':' + (body.createdAt || ''),\n  summary, hint,\n} }];"
+      },
+      "notesInFlow": false,
+      "id": "42d6af12-14d8-42db-a008-e1c80a206985",
+      "position": [
+        1300,
+        0
+      ]
+    },
+    {
+      "name": "Is Ping?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "ec7121d4-7d73-4a52-a37d-b9294c947c85",
+              "leftValue": "={{ !!($json.is_ping === true) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "9a0f8fa3-7f6c-43c6-ac7a-94ec8866ac03",
+      "position": [
+        1560,
+        0
+      ]
+    },
+    {
+      "name": "Acknowledge Ping",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ ({ ok: true, ping: true }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "b815ecbb-9117-435c-a2f0-4277992815f9",
+      "position": [
+        1820,
+        -200
+      ]
+    },
+    {
+      "name": "Record Event (dedupe)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_record_webhook_event($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ source: 'calcom', event_type: $json.trigger_event, dedupe_key: $json.dedupe_key, external_id: $json.booking_uid, payload: $json.summary, n8n_execution_id: $execution.id }) ] }}"
+        }
+      },
+      "id": "7d60e020-7199-4ab5-a974-671bde48cb92",
+      "position": [
+        1820,
+        0
+      ]
+    },
+    {
+      "name": "Acknowledge (200)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ ({ received: true, duplicate: $json.result.is_duplicate }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "853120e1-6bda-4719-a7c2-ac1a071cd307",
+      "position": [
+        2080,
+        0
+      ]
+    },
+    {
+      "name": "Should Process?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d82a98f6-1c73-44bd-a2a9-08a233d8cd1f",
+              "leftValue": "={{ !!($json.result.should_process === true) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "343084dd-843c-491e-a342-728fc2562ac2",
+      "position": [
+        2340,
+        0
+      ]
+    },
+    {
+      "name": "Duplicate (already handled)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "parameters": {},
+      "id": "5c4d5fbe-cfb9-4ff4-a2a6-0a3b2813bb87",
+      "position": [
+        2600,
+        200
+      ]
+    },
+    {
+      "name": "Booking Event?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "3a5dc0fc-e4bc-4519-a1a6-bfa085f2386e",
+              "leftValue": "={{ !!($('Normalize Event').first().json.is_booking_event === true) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "e739df92-67c0-47b2-a492-0a67bcc3f6a6",
+      "position": [
+        2600,
+        0
+      ]
+    },
+    {
+      "name": "Mark Ignored",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_mark_webhook_event($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ event_id: $json.result.event_id, status: 'ignored' }) ] }}"
+        }
+      },
+      "id": "c7d43d89-265d-482f-ae70-4e62280f6dc7",
+      "position": [
+        2860,
+        200
+      ]
+    },
+    {
+      "name": "Webhook Event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Webhook path: normalised event + its webhook_events id.\nreturn [{ json: { ...$('Normalize Event').first().json, event_id: $input.first().json.result.event_id } }];"
+      },
+      "notesInFlow": false,
+      "id": "5198db2d-6c14-49ca-ae3a-c2a12ee80591",
+      "position": [
+        2860,
+        0
+      ]
+    },
+    {
+      "name": "Replay (event_id)",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "cccb7fcc-9cd8-4268-abb1-28944e5774f1",
+      "position": [
+        2600,
+        -400
+      ]
+    },
+    {
+      "name": "Load Event For Replay",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_get_event_for_replay($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ event_id: $json.event_id, actor: 'operator' }) ] }}"
+        }
+      },
+      "id": "b3827784-06c1-4e41-a007-eb13c06c0ae7",
+      "position": [
+        2860,
+        -400
+      ]
+    },
+    {
+      "name": "Replay Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Manual replay entry: { event_id } of a FAILED webhook event.\nconst r = $json.result || {};\nif (!r.ok) throw new Error('Replay refused: ' + (r.error || 'unknown') + (r.status ? ' (status ' + r.status + ')' : ''));\nreturn { json: { trigger_event: r.trigger_event, booking_uid: r.booking_uid, event_type_id: r.event_type_id,\n                 event_id: r.event_id, summary: r.summary, hint: {}, is_booking_event: true } };"
+      },
+      "notesInFlow": false,
+      "id": "0dcf14ab-18e0-40df-ad1c-c2f9429d7fad",
+      "position": [
+        3120,
+        -400
+      ]
+    },
+    {
+      "name": "Event Context",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "parameters": {},
+      "id": "8cb1ab53-870e-46ed-aed7-3d81c5930a01",
+      "position": [
+        3120,
+        0
+      ]
+    },
+    {
+      "name": "Lookup Doctor",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_lookup_doctor($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ event_type_id: $json.event_type_id }) ] }}"
+        }
+      },
+      "id": "74aa6765-e708-4ad1-a5d4-560a24c18d48",
+      "position": [
+        3380,
+        0
+      ]
+    },
+    {
+      "name": "Merge Event Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Event (from webhook OR manual replay) + the clinic that owns the doctor.\n// The clinic's Cal.com API key is deliberately NOT copied here: only the\n// \"Get Booking\" node reads it, straight from the Lookup Doctor result.\nconst ev = $('Event Context').first().json;\nconst doc = $input.first().json.result || {};\nreturn [{ json: { ...ev, clinic_id: doc.clinic_id ?? null, doctor_key: doc.doctor_key ?? null,\n                  doctor_ok: doc.ok === true, lookup_error: doc.ok === true ? null : (doc.error || 'UNKNOWN') } }];"
+      },
+      "notesInFlow": false,
+      "id": "74764648-73ad-4984-ade7-024eb6bef9b5",
+      "position": [
+        3640,
+        0
+      ]
+    },
+    {
+      "name": "Clinic Ready?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "71295546-6705-440e-a202-ca40408484a5",
+              "leftValue": "={{ !!($json.doctor_ok === true) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "eaa1ea3d-bee9-4b13-ab6a-a7e462edb40a",
+      "position": [
+        3900,
+        0
+      ]
+    },
+    {
+      "name": "Get Booking (clinic Cal.com key)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://api.cal.com/v2/bookings/' + encodeURIComponent($json.booking_uid) }}",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "cal-api-version",
+              "value": "2026-02-25"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            },
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $('Lookup Doctor').first().json.result.calcom_api_key }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000,
+          "response": {
+            "response": {
+              "fullResponse": false,
+              "neverError": false
+            }
+          }
+        }
+      },
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "id": "6f342ad6-ab75-4154-a247-095d52fcc641",
+      "position": [
+        4160,
+        -200
+      ]
+    },
+    {
+      "name": "Alert Clinic Not Ready",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_raise_alert($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ severity: 'warning', clinic_id: $json.clinic_id, alert_type: 'calcom_event_not_routable', message: 'Cal.com event could not be routed to a clinic (' + $json.lookup_error + ') for event type ' + $json.event_type_id, dedupe_key: 'calcom_not_routable:' + $json.lookup_error + ':' + $json.event_type_id }) ] }}"
+        }
+      },
+      "id": "f5bcb6e9-dde5-42d1-a52f-e781655841e2",
+      "position": [
+        4160,
+        600
+      ]
+    },
+    {
+      "name": "Mark Ignored (unknown doctor)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_mark_webhook_event($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ event_id: $('Merge Event Context').first().json.event_id, status: 'ignored' }) ] }}"
+        }
+      },
+      "id": "5da38ba6-fcbe-4f10-aefc-65d13b6871d6",
+      "position": [
+        4420,
+        600
+      ]
+    },
+    {
+      "name": "Canonical Booking",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Build the canonical booking from the AUTHORITATIVE Cal.com GET /v2/bookings/{uid} response.\nconst ev = $('Merge Event Context').first().json;\nconst res = $json;\nif (!(res && res.status === 'success' && res.data && !Array.isArray(res.data))) {\n  // Classify by what Cal.com answered: a bad key or a missing booking will never succeed on retry.\n  const msg = String(res?.error?.message || res?.message || 'Unexpected Cal.com response');\n  const code = Number(res?.error?.httpCode ?? res?.error?.status ?? (msg.match(/status code (\\d{3})|^(\\d{3})\\b/) || []).filter(Boolean)[1]);\n  let error_class = 'network', is_retryable = true;                       // timeouts, 5xx, 429, no answer\n  if (code === 401 || code === 403) { error_class = 'authentication'; is_retryable = false; }   // clinic's Cal.com key wrong/revoked\n  else if (code === 404) { error_class = 'validation'; is_retryable = false; }                   // booking not visible with this key\n  else if (code >= 400 && code < 500 && code !== 408 && code !== 429) { error_class = 'validation'; is_retryable = false; }\n  return { json: { fetch_ok: false, event_id: ev.event_id, error: 'CALCOM_FETCH_FAILED', http_status: Number.isFinite(code) ? code : null,\n                   error_class, is_retryable, detail: msg.slice(0, 200) } };\n}\nconst d = res.data;\nconst a = Array.isArray(d.attendees) ? d.attendees[0] || {} : {};\nconst bf = d.bookingFieldsResponses || {};\nconst pick = (...xs) => xs.find((x) => x !== undefined && x !== null && String(x).trim() !== '');\nconst consentRaw = pick(bf.whatsapp_consent, bf.whatsappConsent, ev.hint?.whatsapp_consent);\nconst fbRaw = pick(bf.feedback_consent, bf.feedbackConsent, ev.hint?.feedback_consent);\nconst asBool = (x) => x === undefined ? null : (Array.isArray(x) ? x.length > 0 : x);\nreturn { json: {\n  fetch_ok: true, event_id: ev.event_id, trigger_event: ev.trigger_event,\n  booking_uid: d.uid, calcom_numeric_id: d.id ?? null,\n  event_type_id: d.eventType?.id ?? d.eventTypeId ?? ev.event_type_id,\n  start: d.start, end: d.end, timezone: a.timeZone || 'Asia/Kolkata',\n  booking_status: d.status,\n  attendee_name: a.name || null, attendee_email: a.email || null,\n  attendee_phone: pick(a.phoneNumber, bf.attendeePhoneNumber, bf.phone, ev.hint?.attendee_phone) || null,\n  whatsapp_consent: asBool(consentRaw),\n  feedback_consent: asBool(fbRaw),\n  rescheduled_from_uid: d.rescheduledFromUid || (ev.trigger_event === 'BOOKING_RESCHEDULED' ? ev.summary?.rescheduleUid : null) || null,\n  rescheduled_to_uid: d.rescheduledToUid || null,\n  source_updated_at: d.updatedAt || d.createdAt || ev.summary?.createdAt || null,\n  is_test: false,\n} };"
+      },
+      "notesInFlow": false,
+      "id": "fa06498c-c152-4e95-a6f7-40e062665a24",
+      "position": [
+        4420,
+        0
+      ]
+    },
+    {
+      "name": "Fetched?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "530d752e-c63b-4c4e-a13c-6798ef85e2bb",
+              "leftValue": "={{ !!($json.fetch_ok === true) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "05d4f445-bd2e-41f4-a4ca-b73d93fc201b",
+      "position": [
+        4680,
+        0
+      ]
+    },
+    {
+      "name": "Record Fetch Failure",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_record_failure($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ workflow_name: 'WA-01 Event Router (Cal.com)', node_name: 'Get Booking', clinic_id: $('Merge Event Context').first().json.clinic_id, error_class: $json.error_class || 'network', error_code: $json.http_status ? String($json.http_status) : null, error_message: $json.error + ' ' + $json.detail, is_retryable: $json.is_retryable !== false, webhook_event_id: $json.event_id, execution_id: $execution.id }) ] }}"
+        }
+      },
+      "id": "01e33293-f452-4db2-aecc-c9af2fda353d",
+      "position": [
+        4940,
+        200
+      ]
+    },
+    {
+      "name": "Apply Booking State",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_apply_booking_state($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json) ] }}"
+        }
+      },
+      "id": "778430b2-60a2-4712-ab9a-7dc515a3e9de",
+      "position": [
+        4940,
+        0
+      ]
+    },
+    {
+      "name": "State OK?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "2ab181dd-b0a4-4c4d-a49a-b4cb26eb7e05",
+              "leftValue": "={{ !!($json.result.ok === true) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b2198072-dafe-4e14-a829-e68c1bd5fdc0",
+      "position": [
+        5200,
+        0
+      ]
+    },
+    {
+      "name": "Record State Failure",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_record_failure($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ workflow_name: 'WA-01 Event Router (Cal.com)', node_name: 'Apply Booking State', clinic_id: $('Merge Event Context').first().json.clinic_id, error_class: 'validation', error_message: $json.result.error, webhook_event_id: $('Canonical Booking').first().json.event_id, execution_id: $execution.id }) ] }}"
+        }
+      },
+      "id": "a929e6a2-8785-4573-a9fb-69145150b5df",
+      "position": [
+        5460,
+        200
+      ]
+    },
+    {
+      "name": "Sub-workflow Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const b = $('Canonical Booking').first().json;\nreturn [{ json: { state: $input.first().json.result, event_id: b.event_id, booking_uid: b.booking_uid } }];"
+      },
+      "notesInFlow": false,
+      "id": "0f8f7c19-7caf-45b5-a155-dc1b16c92577",
+      "position": [
+        5460,
+        0
+      ]
+    },
+    {
+      "name": "Action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 4,
+        "output": "={{ ({ send_confirmation: 0, send_cancellation: 1, send_reschedule: 2 })[$json.state.action] ?? 3 }}"
+      },
+      "id": "7a09c598-7d4f-4eec-aaa2-469669d0e7ce",
+      "position": [
+        5720,
+        0
+      ]
+    },
+    {
+      "name": "WA-10 Appointment Confirmation",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__WF_WA-10__"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueErrorOutput",
+      "id": "530bdd28-9676-4221-a663-db69ff500c5e",
+      "position": [
+        5980,
+        -200
+      ]
+    },
+    {
+      "name": "WA-11 Appointment Cancellation",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__WF_WA-11__"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueErrorOutput",
+      "id": "f2086718-54a1-4581-a341-bf6f1e1b9cc0",
+      "position": [
+        5980,
+        0
+      ]
+    },
+    {
+      "name": "WA-12 Appointment Rescheduling",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__WF_WA-12__"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueErrorOutput",
+      "id": "322d91c6-f549-46fb-a9f8-c7f93d31b878",
+      "position": [
+        5980,
+        200
+      ]
+    },
+    {
+      "name": "Mark Processed",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_mark_webhook_event($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ event_id: $('Sub-workflow Input').first().json.event_id, status: 'processed' }) ] }}"
+        }
+      },
+      "id": "6efcf78b-3da1-4fd2-a7e2-0637b185f9de",
+      "position": [
+        6240,
+        0
+      ]
+    },
+    {
+      "name": "Record Sub-workflow Failure",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_record_failure($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ workflow_name: 'WA-01 Event Router (Cal.com)', node_name: 'patient workflow', error_class: 'unknown', error_message: String($json.error?.message ?? $json.error ?? 'sub-workflow failed'), webhook_event_id: $('Sub-workflow Input').first().json.event_id, execution_id: $execution.id }) ] }}"
+        }
+      },
+      "id": "49fbec3c-d28e-497a-ae5f-de79d75ef42b",
+      "position": [
+        6240,
+        400
+      ]
+    }
+  ],
+  "connections": {
+    "Cal.com Webhook": {
+      "main": [
+        [
+          {
+            "node": "Raw Body",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Raw Body": {
+      "main": [
+        [
+          {
+            "node": "Extract Signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Signature": {
+      "main": [
+        [
+          {
+            "node": "Verify Signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Signature": {
+      "main": [
+        [
+          {
+            "node": "Signature Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature Valid?": {
+      "main": [
+        [
+          {
+            "node": "Normalize Event",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject (401)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Event": {
+      "main": [
+        [
+          {
+            "node": "Is Ping?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Ping?": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge Ping",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record Event (dedupe)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Event (dedupe)": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge (200)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acknowledge (200)": {
+      "main": [
+        [
+          {
+            "node": "Should Process?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should Process?": {
+      "main": [
+        [
+          {
+            "node": "Booking Event?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Duplicate (already handled)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Booking Event?": {
+      "main": [
+        [
+          {
+            "node": "Webhook Event",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark Ignored",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook Event": {
+      "main": [
+        [
+          {
+            "node": "Event Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Replay (event_id)": {
+      "main": [
+        [
+          {
+            "node": "Load Event For Replay",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Event For Replay": {
+      "main": [
+        [
+          {
+            "node": "Replay Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Replay Input": {
+      "main": [
+        [
+          {
+            "node": "Event Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Event Context": {
+      "main": [
+        [
+          {
+            "node": "Lookup Doctor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lookup Doctor": {
+      "main": [
+        [
+          {
+            "node": "Merge Event Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Event Context": {
+      "main": [
+        [
+          {
+            "node": "Clinic Ready?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clinic Ready?": {
+      "main": [
+        [
+          {
+            "node": "Get Booking (clinic Cal.com key)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Alert Clinic Not Ready",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert Clinic Not Ready": {
+      "main": [
+        [
+          {
+            "node": "Mark Ignored (unknown doctor)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Booking (clinic Cal.com key)": {
+      "main": [
+        [
+          {
+            "node": "Canonical Booking",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Canonical Booking",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Canonical Booking": {
+      "main": [
+        [
+          {
+            "node": "Fetched?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetched?": {
+      "main": [
+        [
+          {
+            "node": "Apply Booking State",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record Fetch Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply Booking State": {
+      "main": [
+        [
+          {
+            "node": "State OK?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "State OK?": {
+      "main": [
+        [
+          {
+            "node": "Sub-workflow Input",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record State Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sub-workflow Input": {
+      "main": [
+        [
+          {
+            "node": "Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Action": {
+      "main": [
+        [
+          {
+            "node": "WA-10 Appointment Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "WA-11 Appointment Cancellation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "WA-12 Appointment Rescheduling",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark Processed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WA-10 Appointment Confirmation": {
+      "main": [
+        [
+          {
+            "node": "Mark Processed",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record Sub-workflow Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WA-11 Appointment Cancellation": {
+      "main": [
+        [
+          {
+            "node": "Mark Processed",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record Sub-workflow Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WA-12 Appointment Rescheduling": {
+      "main": [
+        [
+          {
+            "node": "Mark Processed",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record Sub-workflow Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": false,
+    "saveDataSuccessExecution": "none",
+    "errorWorkflow": "__WF_WA-04__"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "clinicAutomationKey": "WA-01",
+    "folder": "00 - CORE"
+  }
+}

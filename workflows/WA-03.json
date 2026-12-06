@@ -1,0 +1,761 @@
+{
+  "name": "WA-03 Message Status Listener (Meta webhook)",
+  "nodes": [
+    {
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## WA-03 Meta webhook\nCallback URL for the Meta app: `/webhook/wa/meta`\n\n- **GET**: verify-token challenge (token stored in `wa.app_secrets`).\n- **POST**: checks `X-Hub-Signature-256` with the App Secret, answers 200 fast, then applies sent / delivered / read / failed **monotonically** (repeats and out-of-order are safe) and reconciles uncertain sends.\n- Incoming patient messages go to **WA-05**.\n\nNo patient data is written to normal logs.",
+        "width": 520,
+        "height": 280
+      },
+      "id": "dfe45878-417a-4aeb-a040-ff8c0ffdf45b",
+      "position": [
+        0,
+        -600
+      ]
+    },
+    {
+      "name": "Meta Verify (GET)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "0f484366-c42e-46d3-ab1a-e7ce00ba521e",
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "wa/meta",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "ec03129d-fa8b-4792-ad7e-2887ab1cdbdc",
+      "position": [
+        0,
+        -200
+      ]
+    },
+    {
+      "name": "Check Verify Token",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_meta_verify_challenge($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ mode: $json.query['hub.mode'], token: $json.query['hub.verify_token'], challenge: $json.query['hub.challenge'] }) ] }}"
+        }
+      },
+      "id": "8f261a98-7c4e-4fb0-a4d0-4bd4af781525",
+      "position": [
+        260,
+        -200
+      ]
+    },
+    {
+      "name": "Token OK?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "67e1b242-f64b-49b6-a849-0309cf70597b",
+              "leftValue": "={{ !!($json.result.ok === true) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "600f5bdd-8ac5-4410-af55-b45ec9ee9f92",
+      "position": [
+        520,
+        -200
+      ]
+    },
+    {
+      "name": "Return Challenge",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.result.challenge }}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/plain; charset=utf-8"
+              }
+            ]
+          }
+        }
+      },
+      "id": "84609ef0-89a7-43df-aaf7-e8d7e6a9f4cc",
+      "position": [
+        780,
+        -400
+      ]
+    },
+    {
+      "name": "Forbidden (403)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "Forbidden",
+        "options": {
+          "responseCode": 403,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/plain; charset=utf-8"
+              }
+            ]
+          }
+        }
+      },
+      "id": "fbb323ec-8ce6-4c48-aa96-1bed2259f375",
+      "position": [
+        780,
+        -200
+      ]
+    },
+    {
+      "name": "Meta Events (POST)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "a7319548-e744-4928-af56-e6a3d2d8d704",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "wa/meta",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "0340da94-d50b-461a-a40a-b6fb5ff0e04f",
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "name": "Raw Body",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "parameters": {
+        "operation": "binaryToPropery",
+        "binaryPropertyName": "data",
+        "destinationKey": "raw_body_b64",
+        "options": {}
+      },
+      "id": "42baea39-8549-47c4-a268-f5a337d8a66e",
+      "position": [
+        260,
+        200
+      ]
+    },
+    {
+      "name": "Extract Signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const hook = $('Meta Events (POST)').first().json;\nconst h = hook.headers || {};\nreturn [{ json: { source: 'meta', raw_body_b64: $input.first().json.raw_body_b64 || '', signature: h['x-hub-signature-256'] || '' } }];"
+      },
+      "notesInFlow": false,
+      "id": "2c8dc287-b4c3-48ce-acd2-9c2f443faa80",
+      "position": [
+        520,
+        200
+      ]
+    },
+    {
+      "name": "Verify Signature",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_verify_signature($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json) ] }}"
+        }
+      },
+      "id": "52a1b64f-3c5f-4eda-adb2-5823bb955465",
+      "position": [
+        780,
+        200
+      ]
+    },
+    {
+      "name": "Signature Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "8a3db80e-f9ac-4294-ade2-4cc963a551aa",
+              "leftValue": "={{ !!($json.result.valid === true) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "7578fc7b-e439-490f-a94e-27881b468265",
+      "position": [
+        1040,
+        200
+      ]
+    },
+    {
+      "name": "Reject (401)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "Invalid signature",
+        "options": {
+          "responseCode": 401,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/plain; charset=utf-8"
+              }
+            ]
+          }
+        }
+      },
+      "id": "3a677bad-79c4-4233-a9b0-2541cd93d670",
+      "position": [
+        1300,
+        400
+      ]
+    },
+    {
+      "name": "Acknowledge (200)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "EVENT_RECEIVED",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/plain; charset=utf-8"
+              }
+            ]
+          }
+        }
+      },
+      "id": "77fb9b1c-7bee-45aa-a3e1-acaa1c90fa2a",
+      "position": [
+        1300,
+        200
+      ]
+    },
+    {
+      "name": "Split Changes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Flatten entry[].changes[] (field \"messages\") into statuses + inbound messages.\n// One Meta app serves every clinic: metadata.phone_number_id tells which clinic's\n// number received each message (resolved to a clinic in wa.fn_record_inbound).\nconst body = $('Meta Events (POST)').first().json.body || {};\nconst statuses = [], messages = [], ids = [];\nfor (const entry of (body.entry || [])) {\n  for (const ch of (entry.changes || [])) {\n    if (ch.field !== 'messages' || !ch.value) continue;\n    const v = ch.value;\n    const pnid = v.metadata?.phone_number_id ? String(v.metadata.phone_number_id) : null;\n    for (const s of (v.statuses || [])) {\n      statuses.push({ id: s.id, status: s.status, timestamp: s.timestamp, biz_opaque_callback_data: s.biz_opaque_callback_data,\n                      errors: (s.errors || []).map((e) => ({ code: e.code, title: e.title, message: e.message })),\n                      pricing: s.pricing ? { category: s.pricing.category } : undefined });\n      ids.push(s.id + '|' + s.status);\n    }\n    for (const m of (v.messages || [])) { messages.push({ ...m, phone_number_id: pnid }); ids.push(m.id); }\n  }\n}\nreturn [{ json: { object: body.object || null, statuses, messages, dedupe_material: ids.join(','), has_messages: messages.length > 0,\n                  counts: { statuses: statuses.length, messages: messages.length } } }];"
+      },
+      "notesInFlow": false,
+      "id": "a941efb4-0118-461a-ad7c-304ad9460e35",
+      "position": [
+        1560,
+        200
+      ]
+    },
+    {
+      "name": "Record Event",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_record_webhook_event($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ source: 'meta', event_type: 'messages', dedupe_material: $json.dedupe_material, n8n_execution_id: $execution.id, payload: { counts: $json.counts } }) ] }}"
+        }
+      },
+      "id": "26231d83-82ed-4b62-a3f9-0280081e4cdf",
+      "position": [
+        1820,
+        200
+      ]
+    },
+    {
+      "name": "New Event?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "f963a7d2-4587-4648-a5fa-970465b373b4",
+              "leftValue": "={{ !!($json.result.should_process === true) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "10dd79c5-9cae-4774-ac69-55f335bc453a",
+      "position": [
+        2080,
+        200
+      ]
+    },
+    {
+      "name": "Duplicate Delivery",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "parameters": {},
+      "id": "1ce8c35c-4a7b-4997-a21b-235334c0dec3",
+      "position": [
+        2340,
+        400
+      ]
+    },
+    {
+      "name": "Apply Statuses",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_apply_message_statuses($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ statuses: $('Split Changes').first().json.statuses }) ] }}"
+        }
+      },
+      "id": "463b1202-7071-4d92-a2ca-82ebe7b29aea",
+      "position": [
+        2340,
+        200
+      ]
+    },
+    {
+      "name": "Has Inbound Messages?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "f8ea9b97-6785-4a81-a0f5-3ed5d076a914",
+              "leftValue": "={{ !!($('Split Changes').first().json.has_messages === true) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c1e8710c-f18a-4e03-a432-5adb32e9b211",
+      "position": [
+        2600,
+        200
+      ]
+    },
+    {
+      "name": "Inbound Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return [{ json: { messages: $('Split Changes').first().json.messages } }];"
+      },
+      "notesInFlow": false,
+      "id": "c64522a6-b370-4c69-a9b6-17cfa55dba68",
+      "position": [
+        2860,
+        0
+      ]
+    },
+    {
+      "name": "WA-05 Inbound WhatsApp Handler",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__WF_WA-05__"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueErrorOutput",
+      "alwaysOutputData": true,
+      "id": "461f823a-8bd8-43ec-a694-e9dd51d10d4e",
+      "position": [
+        3120,
+        0
+      ]
+    },
+    {
+      "name": "Mark Processed",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_mark_webhook_event($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ event_id: $('Record Event').first().json.result.event_id, status: 'processed' }) ] }}"
+        }
+      },
+      "id": "87f6e3d5-896d-465c-a9b9-f3496418010e",
+      "position": [
+        3380,
+        200
+      ]
+    },
+    {
+      "name": "Record Inbound Failure",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_record_failure($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ workflow_name: 'WA-03 Message Status Listener (Meta webhook)', node_name: 'WA-05', error_class: 'unknown', error_message: String($json.error?.message ?? 'WA-05 failed'), webhook_event_id: $('Record Event').first().json.result.event_id, execution_id: $execution.id }) ] }}"
+        }
+      },
+      "id": "6ef178f5-bcd6-470c-aa2b-9c8c51485e3c",
+      "position": [
+        3380,
+        400
+      ]
+    }
+  ],
+  "connections": {
+    "Meta Verify (GET)": {
+      "main": [
+        [
+          {
+            "node": "Check Verify Token",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Verify Token": {
+      "main": [
+        [
+          {
+            "node": "Token OK?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Token OK?": {
+      "main": [
+        [
+          {
+            "node": "Return Challenge",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Forbidden (403)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Meta Events (POST)": {
+      "main": [
+        [
+          {
+            "node": "Raw Body",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Raw Body": {
+      "main": [
+        [
+          {
+            "node": "Extract Signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Signature": {
+      "main": [
+        [
+          {
+            "node": "Verify Signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Signature": {
+      "main": [
+        [
+          {
+            "node": "Signature Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature Valid?": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge (200)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject (401)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acknowledge (200)": {
+      "main": [
+        [
+          {
+            "node": "Split Changes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Changes": {
+      "main": [
+        [
+          {
+            "node": "Record Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Event": {
+      "main": [
+        [
+          {
+            "node": "New Event?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New Event?": {
+      "main": [
+        [
+          {
+            "node": "Apply Statuses",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Duplicate Delivery",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply Statuses": {
+      "main": [
+        [
+          {
+            "node": "Has Inbound Messages?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Inbound Messages?": {
+      "main": [
+        [
+          {
+            "node": "Inbound Input",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark Processed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Inbound Input": {
+      "main": [
+        [
+          {
+            "node": "WA-05 Inbound WhatsApp Handler",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WA-05 Inbound WhatsApp Handler": {
+      "main": [
+        [
+          {
+            "node": "Mark Processed",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record Inbound Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": false,
+    "errorWorkflow": "__WF_WA-04__"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "clinicAutomationKey": "WA-03",
+    "folder": "00 - CORE"
+  }
+}

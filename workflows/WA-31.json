@@ -1,0 +1,109 @@
+{
+  "name": "WA-31 Post-Visit Follow-up",
+  "nodes": [
+    {
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## WA-31 Post-Visit Follow-up\nInput `{ appointment_id }`. Checks: completed, consent, not opted out, no follow-up for this patient in the last 7 days. Creates one `post_visit_followup` job (default +24h, outside quiet hours).\n\n**WA-21 sends it**; WA-03 tracks delivery. Template is UTILITY and contains **no diagnosis, prescription or results**.",
+        "width": 520,
+        "height": 240
+      },
+      "id": "237d8a0b-6123-4854-a96e-fe722563ebfc",
+      "position": [
+        0,
+        -400
+      ]
+    },
+    {
+      "name": "Start",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "13921b5d-bfb4-402f-a37f-0b1e94592c1f",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Schedule Follow-up Job",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_schedule_followup($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ appointment_id: $json.appointment_id }) ] }}"
+        }
+      },
+      "id": "e3c5cbf1-b8e8-4b7f-ab98-a08a178a0b61",
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "name": "Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return { json: $json.result ?? $json };"
+      },
+      "notesInFlow": false,
+      "id": "2467ab70-5d46-456b-a00f-30987d5d584b",
+      "position": [
+        520,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Start": {
+      "main": [
+        [
+          {
+            "node": "Schedule Follow-up Job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Follow-up Job": {
+      "main": [
+        [
+          {
+            "node": "Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": false,
+    "errorWorkflow": "__WF_WA-04__"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "clinicAutomationKey": "WA-31",
+    "folder": "03 - FOLLOW-UP AUTOMATION"
+  }
+}

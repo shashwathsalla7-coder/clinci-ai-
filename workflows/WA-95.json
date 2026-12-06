@@ -1,0 +1,907 @@
+{
+  "name": "WA-95 Failure Simulation",
+  "nodes": [
+    {
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## WA-95 Failure simulation (DRY_RUN)\nScenarios 11, 12, 13, 14, 20, 22: invalid number, no consent, opted-out patient, START, duplicate webhook delivery, stale event, uncertain send.\n\nScenarios 15–18 and 21 (expired token, network timeout, DB down, concurrent dispatchers) need controlled manual steps: see docs/TEST_PLAN.md.",
+        "width": 500,
+        "height": 200
+      },
+      "id": "ee67393c-677e-462d-ad48-553ebc108831",
+      "position": [
+        0,
+        -400
+      ]
+    },
+    {
+      "name": "Run Test",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "parameters": {},
+      "id": "4a81fea3-9758-4d01-afc9-45fc3d35d316",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Environment Guard",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_health_snapshot($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({}) ] }}"
+        }
+      },
+      "id": "6e26dd4b-f292-431b-a9e5-0b3d06d17ad2",
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "name": "Test Guard",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const s = $input.first().json.result || {};\nif (s.environment !== 'DRY_RUN') {\n  throw new Error('Test generators only run when wa.automation_settings.messaging_environment = DRY_RUN (current: ' + s.environment + ').');\n}\n// Test generators run against the PILOT clinic (slug pilot-clinic) and its TEST_API number.\nconst pilot = (s.clinics || []).find((c) => c.slug === 'pilot-clinic');\nif (!pilot) throw new Error('Pilot clinic (slug pilot-clinic) not found. Run db/003_seed.sql.');\nconst acc = (s.accounts || []).find((a) => a.clinic_id === pilot.clinic_id && a.environment === 'TEST_API');\nconst stamp = new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14);\nreturn [{ json: { run_id: 'run_' + stamp + '_' + $execution.id, environment: s.environment,\n                  clinic_id: pilot.clinic_id, phone_number_id: acc ? acc.phone_number_id : null } }];"
+      },
+      "notesInFlow": false,
+      "id": "9679a35c-d601-4137-a8d1-4948b9f06922",
+      "position": [
+        520,
+        0
+      ]
+    },
+    {
+      "name": "Purge Old Test Data",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_purge_test_data($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({}) ] }}"
+        }
+      },
+      "id": "82352b93-7a7c-40d8-af47-cc804b034e6f",
+      "position": [
+        780,
+        0
+      ]
+    },
+    {
+      "name": "Test Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Synthetic canonical bookings. is_test=true rows are the only rows test helpers may modify or purge.\nconst guard = $('Test Guard').first().json;\nconst run = guard.run_id;\nconst t0 = Date.now();\nconst iso = (ms) => new Date(Math.floor(ms / 60000) * 60000).toISOString();\nconst later = (min) => new Date(t0 + min * 60000).toISOString();\nconst start = t0 + 26 * 3600e3;\nconst base = {\n  trigger_event: 'BOOKING_CREATED', booking_uid: 'test_' + run, event_type_id: 7242057,\n  start: iso(start), end: iso(start + 30 * 60000), timezone: 'Asia/Kolkata', booking_status: 'accepted',\n  attendee_name: 'Test Patient', attendee_email: 'test.patient@example.com', attendee_phone: '+919876543210',\n  whatsapp_consent: true, source_updated_at: new Date(t0).toISOString(), is_test: true,\n};\nconst newStart = start + 48 * 3600e3;\nreturn [{ json: {\n  run_id: run, now_unix: String(Math.floor(t0 / 1000)), base,\n  clinic_id: guard.clinic_id ?? null, phone_number_id: guard.phone_number_id ?? null,\n  cancel:          { ...base, trigger_event: 'BOOKING_CANCELLED', booking_status: 'cancelled', source_updated_at: later(1) },\n  cancel_again:    { ...base, trigger_event: 'BOOKING_CANCELLED', booking_status: 'cancelled', source_updated_at: later(2) },\n  resched_new:     { ...base, trigger_event: 'BOOKING_RESCHEDULED', booking_uid: base.booking_uid + '_r', rescheduled_from_uid: base.booking_uid,\n                     start: iso(newStart), end: iso(newStart + 30 * 60000), source_updated_at: later(1) },\n  resched_old_evt: { ...base, trigger_event: 'BOOKING_CANCELLED', booking_status: 'cancelled', rescheduled_to_uid: base.booking_uid + '_r', source_updated_at: later(2) },\n  stale:           { ...base, trigger_event: 'BOOKING_CANCELLED', booking_status: 'cancelled', source_updated_at: new Date(t0 - 3600e3).toISOString() },\n  bad_phone:       { ...base, booking_uid: base.booking_uid + '_badphone', attendee_phone: '12345', attendee_email: 'bad.phone@example.com', attendee_name: 'Bad Phone Test' },\n  no_consent:      { ...base, booking_uid: base.booking_uid + '_noconsent', attendee_phone: '+919800000001', attendee_email: 'no.consent@example.com',\n                     attendee_name: 'No Consent Test', whatsapp_consent: null },\n  optout_booking:  { ...base, booking_uid: base.booking_uid + '_optout' },\n} }];"
+      },
+      "notesInFlow": false,
+      "id": "0b94765b-687e-4196-a883-6c20b4129271",
+      "position": [
+        1040,
+        0
+      ]
+    },
+    {
+      "name": "Apply State (bad phone)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_apply_booking_state($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($('Test Data').first().json.bad_phone) ] }}"
+        }
+      },
+      "id": "848d28ca-2836-49a6-af66-169e4f457a38",
+      "position": [
+        1300,
+        0
+      ]
+    },
+    {
+      "name": "To WA-10 (bad phone)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Same input shape WA-01 gives WA-10/11/12, but forced to DRY_RUN.\nreturn [{ json: { state: $input.first().json.result, event_id: null, force_environment: 'DRY_RUN' } }];"
+      },
+      "notesInFlow": false,
+      "id": "07f52184-540d-4bd5-a083-e5d557a2d93c",
+      "position": [
+        1560,
+        0
+      ]
+    },
+    {
+      "name": "Run WA-10 (bad phone)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__WF_WA-10__"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "alwaysOutputData": true,
+      "id": "02eca427-0497-4838-a66d-4dbba4646514",
+      "position": [
+        1820,
+        0
+      ]
+    },
+    {
+      "name": "Apply State (no consent)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_apply_booking_state($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($('Test Data').first().json.no_consent) ] }}"
+        }
+      },
+      "id": "8eaca2e6-b522-445a-ace0-e7dfc9f78c49",
+      "position": [
+        2080,
+        0
+      ]
+    },
+    {
+      "name": "To WA-10 (no consent)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Same input shape WA-01 gives WA-10/11/12, but forced to DRY_RUN.\nreturn [{ json: { state: $input.first().json.result, event_id: null, force_environment: 'DRY_RUN' } }];"
+      },
+      "notesInFlow": false,
+      "id": "573b4c0a-da8a-4964-a4e7-1e0abfd8f3ec",
+      "position": [
+        2340,
+        0
+      ]
+    },
+    {
+      "name": "Run WA-10 (no consent)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__WF_WA-10__"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "alwaysOutputData": true,
+      "id": "f3cec05a-a7c4-4290-a6f6-45e2059b8e66",
+      "position": [
+        2600,
+        0
+      ]
+    },
+    {
+      "name": "Inbound STOP",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_record_inbound($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ phone_number_id: $('Test Data').first().json.phone_number_id, messages: [ { id: 'test_stop_' + $('Test Data').first().json.run_id, from: '919876543210', timestamp: $('Test Data').first().json.now_unix, type: 'text', text: 'STOP', classification: 'opt_out' } ] }) ] }}"
+        }
+      },
+      "id": "dc5914b2-2034-4a93-a8ca-5d56f94e7cf1",
+      "position": [
+        2860,
+        0
+      ]
+    },
+    {
+      "name": "Apply State (opted out)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_apply_booking_state($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($('Test Data').first().json.optout_booking) ] }}"
+        }
+      },
+      "id": "a72ffde8-81b1-41cf-a66b-659e0316ee5c",
+      "position": [
+        3120,
+        0
+      ]
+    },
+    {
+      "name": "To WA-10 (opted out)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Same input shape WA-01 gives WA-10/11/12, but forced to DRY_RUN.\nreturn [{ json: { state: $input.first().json.result, event_id: null, force_environment: 'DRY_RUN' } }];"
+      },
+      "notesInFlow": false,
+      "id": "1e6ba230-21ee-49ff-a41b-3398e5dac812",
+      "position": [
+        3380,
+        0
+      ]
+    },
+    {
+      "name": "Run WA-10 (opted out)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__WF_WA-10__"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "alwaysOutputData": true,
+      "id": "c9bb2bd2-82bf-48bb-a78d-2592de23ac8c",
+      "position": [
+        3640,
+        0
+      ]
+    },
+    {
+      "name": "Inbound START",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_record_inbound($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ phone_number_id: $('Test Data').first().json.phone_number_id, messages: [ { id: 'test_start_' + $('Test Data').first().json.run_id, from: '919876543210', timestamp: $('Test Data').first().json.now_unix, type: 'text', text: 'START', classification: 'opt_in' } ] }) ] }}"
+        }
+      },
+      "id": "6c7a432d-83ff-4137-a83c-280e2b6a9d99",
+      "position": [
+        3900,
+        0
+      ]
+    },
+    {
+      "name": "Duplicate Webhook #1",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_record_webhook_event($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ source: 'test', event_type: 'BOOKING_CREATED', dedupe_key: 'dup_' + $('Test Data').first().json.run_id }) ] }}"
+        }
+      },
+      "id": "f7c82115-ba24-497d-ac75-5beb5603fe8c",
+      "position": [
+        4160,
+        0
+      ]
+    },
+    {
+      "name": "Duplicate Webhook #2",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_record_webhook_event($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ source: 'test', event_type: 'BOOKING_CREATED', dedupe_key: 'dup_' + $('Test Data').first().json.run_id }) ] }}"
+        }
+      },
+      "id": "7acc208b-ca41-43a1-a843-a7fb80e9b343",
+      "position": [
+        4420,
+        0
+      ]
+    },
+    {
+      "name": "Apply State (base)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_apply_booking_state($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($('Test Data').first().json.base) ] }}"
+        }
+      },
+      "id": "50005660-d665-4a3a-a248-f96236efd1d4",
+      "position": [
+        4680,
+        0
+      ]
+    },
+    {
+      "name": "Apply State (stale event)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_apply_booking_state($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($('Test Data').first().json.stale) ] }}"
+        }
+      },
+      "id": "f873ea70-7fb3-465d-acc9-b288a8c8ff46",
+      "position": [
+        4940,
+        0
+      ]
+    },
+    {
+      "name": "Context For Uncertain Test",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_message_context($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ appointment_id: $('Apply State (base)').first().json.result.appointment_id, message_type: 'appointment_confirmation', idempotency_key: 'uncertain_' + $('Test Data').first().json.run_id }) ] }}"
+        }
+      },
+      "id": "c6f1a6ca-f586-456c-af3d-55c10b53b379",
+      "position": [
+        5200,
+        0
+      ]
+    },
+    {
+      "name": "Simulate Uncertain Send",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_test_simulate_uncertain($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ engine_input: $json.result }) ] }}"
+        }
+      },
+      "id": "e63466f4-caed-400b-adc1-fd306e44c64d",
+      "position": [
+        5460,
+        0
+      ]
+    },
+    {
+      "name": "Snapshot (bad phone)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_appointment_snapshot($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ booking_uid: $('Test Data').first().json.bad_phone.booking_uid }) ] }}"
+        }
+      },
+      "id": "79805bb5-e8d6-484d-a424-335547d8431c",
+      "position": [
+        5720,
+        0
+      ]
+    },
+    {
+      "name": "Snapshot (no consent)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_appointment_snapshot($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ booking_uid: $('Test Data').first().json.no_consent.booking_uid }) ] }}"
+        }
+      },
+      "id": "26e51352-25a9-45cd-ac03-6ce4a9f026fc",
+      "position": [
+        5980,
+        0
+      ]
+    },
+    {
+      "name": "Snapshot (opted out)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_appointment_snapshot($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ booking_uid: $('Test Data').first().json.optout_booking.booking_uid }) ] }}"
+        }
+      },
+      "id": "bb5af16f-14d2-428d-afae-298d0c2e4666",
+      "position": [
+        6240,
+        0
+      ]
+    },
+    {
+      "name": "Assert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const run = $('Test Data').first().json.run_id; const out = [];\nconst t = (scenario, pass, details) => out.push({ json: { run_id: run, scenario, environment: 'DRY_RUN', result: pass ? 'PASS' : 'FAIL', details } });\nconst conf = (name) => (($(name).first().json.result || {}).messages || []).find((m) => m.type === 'appointment_confirmation');\nconst bad = conf('Snapshot (bad phone)'), nc = conf('Snapshot (no consent)'), oo = conf('Snapshot (opted out)');\nconst optin = $('Inbound START').first().json.result;\nconst d1 = $('Duplicate Webhook #1').first().json.result, d2 = $('Duplicate Webhook #2').first().json.result;\nconst stale = $('Apply State (stale event)').first().json.result;\nconst unc = $('Simulate Uncertain Send').first().json.result;\nt('12 Invalid patient number blocked', bad?.status === 'blocked' && bad?.reason === 'INVALID_PHONE', bad);\nt('13 Missing consent blocked', nc?.status === 'blocked' && nc?.reason === 'NO_CONSENT', nc);\nt('14 Opted-out patient blocked', oo?.status === 'blocked' && oo?.reason === 'OPTED_OUT', oo);\nt('14b START re-subscribes', optin?.results?.[0]?.classification === 'opt_in' && optin?.results?.[0]?.reply_key === 'opt_in_ack', optin?.results);\nt('11b Duplicate webhook delivery detected', d1?.should_process === true && d2?.is_duplicate === true, { d1, d2 });\nt('20 Out-of-order (stale) event ignored', stale?.reason === 'STALE_EVENT' && stale?.action === 'none', stale);\nt('22 Uncertain send never auto-retried', unc?.after_timeout === 'uncertain' && unc?.retry_decision === 'UNCERTAIN', unc);\nreturn out;"
+      },
+      "notesInFlow": false,
+      "id": "87a4fcf3-a686-42fa-a6cf-048f0ade4bf8",
+      "position": [
+        6500,
+        0
+      ]
+    },
+    {
+      "name": "Record Test Results",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_record_test_result($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json) ] }}"
+        }
+      },
+      "id": "5c169cab-4d00-4152-ad2b-8c4ac9804b20",
+      "position": [
+        6760,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Run Test": {
+      "main": [
+        [
+          {
+            "node": "Environment Guard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Environment Guard": {
+      "main": [
+        [
+          {
+            "node": "Test Guard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Test Guard": {
+      "main": [
+        [
+          {
+            "node": "Purge Old Test Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Purge Old Test Data": {
+      "main": [
+        [
+          {
+            "node": "Test Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Test Data": {
+      "main": [
+        [
+          {
+            "node": "Apply State (bad phone)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply State (bad phone)": {
+      "main": [
+        [
+          {
+            "node": "To WA-10 (bad phone)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "To WA-10 (bad phone)": {
+      "main": [
+        [
+          {
+            "node": "Run WA-10 (bad phone)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run WA-10 (bad phone)": {
+      "main": [
+        [
+          {
+            "node": "Apply State (no consent)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply State (no consent)": {
+      "main": [
+        [
+          {
+            "node": "To WA-10 (no consent)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "To WA-10 (no consent)": {
+      "main": [
+        [
+          {
+            "node": "Run WA-10 (no consent)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run WA-10 (no consent)": {
+      "main": [
+        [
+          {
+            "node": "Inbound STOP",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Inbound STOP": {
+      "main": [
+        [
+          {
+            "node": "Apply State (opted out)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply State (opted out)": {
+      "main": [
+        [
+          {
+            "node": "To WA-10 (opted out)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "To WA-10 (opted out)": {
+      "main": [
+        [
+          {
+            "node": "Run WA-10 (opted out)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run WA-10 (opted out)": {
+      "main": [
+        [
+          {
+            "node": "Inbound START",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Inbound START": {
+      "main": [
+        [
+          {
+            "node": "Duplicate Webhook #1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Duplicate Webhook #1": {
+      "main": [
+        [
+          {
+            "node": "Duplicate Webhook #2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Duplicate Webhook #2": {
+      "main": [
+        [
+          {
+            "node": "Apply State (base)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply State (base)": {
+      "main": [
+        [
+          {
+            "node": "Apply State (stale event)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply State (stale event)": {
+      "main": [
+        [
+          {
+            "node": "Context For Uncertain Test",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Context For Uncertain Test": {
+      "main": [
+        [
+          {
+            "node": "Simulate Uncertain Send",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simulate Uncertain Send": {
+      "main": [
+        [
+          {
+            "node": "Snapshot (bad phone)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Snapshot (bad phone)": {
+      "main": [
+        [
+          {
+            "node": "Snapshot (no consent)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Snapshot (no consent)": {
+      "main": [
+        [
+          {
+            "node": "Snapshot (opted out)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Snapshot (opted out)": {
+      "main": [
+        [
+          {
+            "node": "Assert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assert": {
+      "main": [
+        [
+          {
+            "node": "Record Test Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": false,
+    "errorWorkflow": "__WF_WA-04__"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "clinicAutomationKey": "WA-95",
+    "folder": "04 - TESTING"
+  }
+}

@@ -1,0 +1,293 @@
+{
+  "name": "WA-04 Global Error Handler",
+  "nodes": [
+    {
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## WA-04 Global Error Handler\nSet as **Error Workflow** on every WA workflow.\n- Classifies the error (validation, auth, template, rate limit, network, database, webhook)\n- Stores it in `wa.failed_jobs` (sanitised, no patient data)\n- Emails pending alerts when `admin_alert_email` is set and an SMTP credential exists.\n\nThe **Flush Alerts** trigger lets other workflows send alerts immediately.",
+        "width": 520,
+        "height": 260
+      },
+      "id": "eaaaa4e7-261a-4a2f-ac4e-171d497d9236",
+      "position": [
+        0,
+        -400
+      ]
+    },
+    {
+      "name": "On Workflow Error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "parameters": {},
+      "id": "4036d641-0dfd-439c-a95b-5ea4e177d3ef",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Classify Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const e = $input.first().json;\nconst exec = e.execution || {}; const wf = e.workflow || {};\nconst err = exec.error || e.trigger?.error || {};\nconst msg = String(err.message || err.description || 'Unknown error');\nconst t = msg + ' ' + String(err.stack || '').slice(0, 500);\nlet cls = 'unknown', retry = false;\nif (/ECONNREFUSED.*5432|postgres|database|relation .* does not exist|connection terminated|too many clients|deadlock/i.test(t)) { cls = 'database'; retry = true; }\nelse if (/\\b401\\b|unauthori[sz]ed|access token|OAuthException|\\b190\\b/i.test(t)) cls = 'authentication';\nelse if (/\\b403\\b|permission|forbidden/i.test(t)) cls = 'authorization';\nelse if (/\\b429\\b|rate limit|too many requests/i.test(t)) { cls = 'rate_limit'; retry = true; }\nelse if (/template|\\b132\\d{3}\\b/i.test(t)) cls = 'template';\nelse if (/ETIMEDOUT|ECONNRESET|ENOTFOUND|EAI_AGAIN|socket hang up|timeout|network/i.test(t)) { cls = 'network'; retry = true; }\nelse if (/webhook|signature/i.test(t)) cls = 'webhook';\nelse if (/invalid|required|missing|validation/i.test(t)) cls = 'validation';\nreturn [{ json: {\n  workflow_name: wf.name || null, workflow_id: wf.id || null, node_name: exec.lastNodeExecuted || err.node?.name || null,\n  execution_id: exec.id ? String(exec.id) : null, error_class: cls, error_code: err.httpCode || err.code || null,\n  error_message: msg.slice(0, 1000), is_retryable: retry, context: { mode: exec.mode || null, url: exec.url || null },\n} }];"
+      },
+      "notesInFlow": false,
+      "id": "6100fb2a-0454-4eb8-ae13-6d232269fa0b",
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "name": "Record Failure",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_record_failure($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json) ] }}"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "dc711d4b-cab4-45e5-a5e6-0c237a3534c1",
+      "position": [
+        520,
+        0
+      ]
+    },
+    {
+      "name": "Flush Alerts",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "8077d111-8001-4785-a109-11caf2f86320",
+      "position": [
+        520,
+        400
+      ]
+    },
+    {
+      "name": "Take Alerts",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_take_alerts($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ limit: 20 }) ] }}"
+        }
+      },
+      "id": "cbb24be0-3fdc-4101-a8f7-c7fdb4bb4275",
+      "position": [
+        780,
+        200
+      ]
+    },
+    {
+      "name": "Any Alerts?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "df1d3d00-a753-4648-ab38-6c1b30d6b103",
+              "leftValue": "={{ !!(($json.result?.count ?? 0) > 0) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "d0007498-3f17-4f11-a5f6-4e6e110f4899",
+      "position": [
+        1040,
+        200
+      ]
+    },
+    {
+      "name": "Format Alert Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// One email per recipient: clinic staff get their own patient escalations, the platform operator gets the rest.\nconst r = $input.first().json.result || {};\nreturn (r.batches || []).filter((b) => b.email_to).map((b) => {\n  const lines = (b.alerts || []).map((a) => '[' + String(a.severity).toUpperCase() + '] ' + a.alert_type + ': ' + a.message +\n    (a.context && Object.keys(a.context).length ? '  ' + JSON.stringify(a.context) : ''));\n  const crit = (b.alerts || []).some((a) => a.severity === 'critical');\n  const staffOnly = (b.alerts || []).every((a) => a.alert_type === 'patient_needs_staff');\n  return { json: { to: b.email_to,\n    subject: (crit ? 'CRITICAL - ' : '') + (staffOnly ? 'Patient messages need a reply: ' : 'WhatsApp automation: ') + b.count + ' alert(s)',\n    text: lines.join('\\n') + '\\n\\nNo patient data is included in alerts.' } };\n});"
+      },
+      "notesInFlow": false,
+      "id": "73a1d279-349a-4e5f-ae9d-838cea2f740d",
+      "position": [
+        1300,
+        0
+      ]
+    },
+    {
+      "name": "Send Alert Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "credentials": {
+        "smtp": {
+          "id": "__CRED_SMTP__",
+          "name": "WA Alerts SMTP"
+        }
+      },
+      "parameters": {
+        "resource": "email",
+        "operation": "send",
+        "fromEmail": "clinic-alerts@example.com",
+        "toEmail": "={{ $json.to }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.text }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "8400bc79-6055-4dad-a978-538b84762dd8",
+      "position": [
+        1560,
+        0
+      ]
+    },
+    {
+      "name": "Nothing To Send",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "parameters": {},
+      "id": "ff4a6944-2066-42ec-a72d-a12114707fbf",
+      "position": [
+        1300,
+        400
+      ]
+    }
+  ],
+  "connections": {
+    "On Workflow Error": {
+      "main": [
+        [
+          {
+            "node": "Classify Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Error": {
+      "main": [
+        [
+          {
+            "node": "Record Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Failure": {
+      "main": [
+        [
+          {
+            "node": "Take Alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Flush Alerts": {
+      "main": [
+        [
+          {
+            "node": "Take Alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Take Alerts": {
+      "main": [
+        [
+          {
+            "node": "Any Alerts?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any Alerts?": {
+      "main": [
+        [
+          {
+            "node": "Format Alert Email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Nothing To Send",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Alert Email": {
+      "main": [
+        [
+          {
+            "node": "Send Alert Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": false
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "clinicAutomationKey": "WA-04",
+    "folder": "00 - CORE"
+  }
+}

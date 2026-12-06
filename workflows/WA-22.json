@@ -1,0 +1,182 @@
+{
+  "name": "WA-22 Daily Follow-up Call List",
+  "nodes": [
+    {
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## WA-22 Daily Follow-up Call List\nEvery 30 min it checks each clinic; **once a day** after `followup_tracking.call_list_hour` (default 10:00 clinic time) it sends the reception number(s) in `staff_whatsapp_numbers` ONE message: the patients whose follow-up visit is 3+ days overdue and still not booked.\n\nThose follow-ups become **missed** (listed once). Patients who booked in the meantime are marked **booked** and left out.\nNo staff number set → nothing is sent. Free for the clinic (no AI calls); reception calls 3–5 people a day.",
+        "width": 560,
+        "height": 260
+      },
+      "id": "c974aa38-1669-4eba-ad21-a4a3829c87e4",
+      "position": [
+        0,
+        -400
+      ]
+    },
+    {
+      "name": "Every 30 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      },
+      "id": "d2c29809-a004-4127-aad8-9ac772dd56e3",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Start (manual / tests)",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "3132e353-e2c5-43b1-a05e-727aaa39eff0",
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "name": "Build Call Lists",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_followup_call_lists($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ force: $json.force === true }) ] }}"
+        }
+      },
+      "id": "1910e815-3b26-4835-a808-e5350bd39ab1",
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "name": "One Message Per Number",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const r = $input.first().json.result || {};\nreturn (r.sends || []).map((s) => ({ json: s }));"
+      },
+      "notesInFlow": false,
+      "id": "72a1c7e2-5a72-4989-ad98-32c8d004c324",
+      "position": [
+        520,
+        0
+      ]
+    },
+    {
+      "name": "Send via Message Engine",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__WF_WA-02__"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "a84913df-5db4-4fb1-a842-121ab596548a",
+      "position": [
+        780,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Every 30 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Build Call Lists",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start (manual / tests)": {
+      "main": [
+        [
+          {
+            "node": "Build Call Lists",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Call Lists": {
+      "main": [
+        [
+          {
+            "node": "One Message Per Number",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One Message Per Number": {
+      "main": [
+        [
+          {
+            "node": "Send via Message Engine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": false,
+    "errorWorkflow": "__WF_WA-04__"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "clinicAutomationKey": "WA-22",
+    "folder": "03 - FOLLOW-UP AUTOMATION"
+  }
+}

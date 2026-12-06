@@ -1,0 +1,109 @@
+{
+  "name": "WA-32 Feedback Request",
+  "nodes": [
+    {
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## WA-32 Feedback Request (optional)\n**Off by default** (`feedback.enabled = false`).\nUses a separate MARKETING template and a separate `feedback` consent, so promotional content never mixes with utility messages. Default +48h, max one per 30 days.",
+        "width": 500,
+        "height": 220
+      },
+      "id": "31762312-5f39-44d0-a081-26a7b1cf0eeb",
+      "position": [
+        0,
+        -400
+      ]
+    },
+    {
+      "name": "Start",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "40c3996f-321b-4c92-a8ee-6c76ddfaa0b2",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Schedule Feedback Job",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_schedule_feedback($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ appointment_id: $json.appointment_id }) ] }}"
+        }
+      },
+      "id": "5033c07d-b29c-4856-a697-39d8f654a10d",
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "name": "Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return { json: $json.result ?? $json };"
+      },
+      "notesInFlow": false,
+      "id": "0664e7c0-709f-4eb6-a09f-e6de077210d5",
+      "position": [
+        520,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Start": {
+      "main": [
+        [
+          {
+            "node": "Schedule Feedback Job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Feedback Job": {
+      "main": [
+        [
+          {
+            "node": "Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": false,
+    "errorWorkflow": "__WF_WA-04__"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "clinicAutomationKey": "WA-32",
+    "folder": "03 - FOLLOW-UP AUTOMATION"
+  }
+}

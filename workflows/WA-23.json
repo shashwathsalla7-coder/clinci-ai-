@@ -1,0 +1,182 @@
+{
+  "name": "WA-23 Staff Alert: Patient Needs a Person",
+  "nodes": [
+    {
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## WA-23 Staff Alert: Patient Needs a Person\nEvery 10 min: open staff escalations (a patient wrote something the system cannot answer) that reception has not been told about → ONE WhatsApp to the numbers in `staff_whatsapp_numbers`: name, number, time and what they wrote.\n\nThe patient was told the team will call them back (and that calling the clinic reaches the voice receptionist, which can transfer to a person).\n\nNever during quiet hours (night messages go in the first morning run). Each escalation is listed once. Setting `staff_alerts` {enabled, max_age_hours, max_entries}.",
+        "width": 560,
+        "height": 280
+      },
+      "id": "1b22e1b7-6f0e-4351-a449-451c9a097bb1",
+      "position": [
+        0,
+        -400
+      ]
+    },
+    {
+      "name": "Every 10 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 10
+            }
+          ]
+        }
+      },
+      "id": "663121f1-2f3a-400e-accb-9cefbf6fc223",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Start (manual / tests)",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "9a59c1d3-d96d-49d4-afa2-901b605feb57",
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "name": "Build Staff Alerts",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_staff_escalation_alerts($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ force: $json.force === true }) ] }}"
+        }
+      },
+      "id": "a2079e9e-9c30-41f2-a8a3-14205622ae1e",
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "name": "One Message Per Number",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const r = $input.first().json.result || {};\nreturn (r.sends || []).map((s) => ({ json: s }));"
+      },
+      "notesInFlow": false,
+      "id": "88084ff6-8ac7-4ed2-a3ec-1056ec5538a3",
+      "position": [
+        520,
+        0
+      ]
+    },
+    {
+      "name": "Send via Message Engine",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__WF_WA-02__"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "4580baaf-df55-4c21-afcd-a3329d12dde1",
+      "position": [
+        780,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Every 10 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Build Staff Alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start (manual / tests)": {
+      "main": [
+        [
+          {
+            "node": "Build Staff Alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Staff Alerts": {
+      "main": [
+        [
+          {
+            "node": "One Message Per Number",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One Message Per Number": {
+      "main": [
+        [
+          {
+            "node": "Send via Message Engine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": false,
+    "errorWorkflow": "__WF_WA-04__"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "clinicAutomationKey": "WA-23",
+    "folder": "03 - FOLLOW-UP AUTOMATION"
+  }
+}

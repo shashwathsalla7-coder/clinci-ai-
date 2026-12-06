@@ -1,0 +1,417 @@
+{
+  "name": "WA-02 Shared WhatsApp Message Engine",
+  "nodes": [
+    {
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## WA-02 Shared WhatsApp Message Engine\nEvery patient message goes through here.\n\n1. **Prepare Send** (DB): phone, consent, opt-out, account, template approval + variable count, test allow-list, LIVE switch, idempotency.\n2. Only `SEND` reaches Meta. TEST and LIVE use **separate credentials**.\n3. Timeouts = **uncertain** → never auto-resent; reconciled by WA-03 via `biz_opaque_callback_data`.\n\nInput: one item (see docs/ARCHITECTURE.md). Output: `{status, reason, retryable, log_id, whatsapp_message_id, ...}`",
+        "width": 560,
+        "height": 300
+      },
+      "id": "8b1f421b-5b21-4970-accf-ef3a17570ffe",
+      "position": [
+        0,
+        -400
+      ]
+    },
+    {
+      "name": "Start",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "85e3093b-94b4-4170-a6dd-ed01648be47d",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Normalize Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Normalise caller input. Business rules are enforced in wa.fn_prepare_send.\n// WA-02 handles exactly ONE message per call (callers use Execute Workflow mode \"each\").\nconst items = $input.all();\nif (items.length !== 1) throw new Error('WA-02 expects exactly 1 item per call, got ' + items.length + '. Use mode \"Run once for each item\".');\nconst i = items[0].json;\nconst clean = (v) => String(v ?? '').replace(/[\\r\\n\\t]+/g, ' ').replace(/ {4,}/g, '   ').trim();\nreturn [{ json: {\n  ...i,\n  message_kind: i.message_kind || 'template',\n  environment: String(i.environment || 'DRY_RUN').toUpperCase(),\n  template_language: i.template_language || 'en',\n  template_variables: Array.isArray(i.template_variables) ? i.template_variables.map(clean) : i.template_variables,\n  text_body: i.text_body ? String(i.text_body).slice(0, 4096) : undefined,\n} }];"
+      },
+      "notesInFlow": false,
+      "id": "c97b489b-81d2-4261-a6ac-2999c40a5aa2",
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "name": "Prepare Send",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_prepare_send($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json) ] }}"
+        }
+      },
+      "id": "4459402d-4449-4c7d-aeb3-79f220fc8261",
+      "position": [
+        520,
+        0
+      ]
+    },
+    {
+      "name": "Build Meta Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Build the official Cloud API request: POST /{version}/{phone-number-id}/messages\nconst r = $json.result;\nlet url = null, body = null;\nif (r.decision === 'SEND') {\n  url = 'https://graph.facebook.com/' + r.graph_api_version + '/' + r.phone_number_id + '/messages';\n  const base = { messaging_product: 'whatsapp', recipient_type: 'individual', to: r.to,\n                 biz_opaque_callback_data: r.biz_opaque_callback_data };\n  if (r.message_kind === 'text') {\n    body = { ...base, type: 'text', text: { preview_url: false, body: r.text_body } };\n  } else {\n    const template = { name: r.template_name, language: { code: r.template_language } };\n    if (Array.isArray(r.template_variables) && r.template_variables.length) {\n      template.components = [{ type: 'body', parameters: r.template_variables.map((t) => ({ type: 'text', text: String(t) })) }];\n    }\n    // Quick-reply buttons: one payload per button, in template order (ACTION:<appointment_id>).\n    if (Array.isArray(r.button_payloads) && r.button_payloads.length) {\n      template.components = template.components || [];\n      r.button_payloads.forEach((p, i) => template.components.push(\n        { type: 'button', sub_type: 'quick_reply', index: String(i), parameters: [{ type: 'payload', payload: String(p) }] }));\n    }\n    body = { ...base, type: 'template', template };\n  }\n}\nreturn { json: { prep: r, request: { url, body } } };"
+      },
+      "notesInFlow": false,
+      "id": "484a2792-138d-429c-a840-d4f57a8f9043",
+      "position": [
+        780,
+        0
+      ]
+    },
+    {
+      "name": "Route Decision",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 3,
+        "output": "={{ $json.prep.decision === 'SEND' ? ($json.prep.environment === 'LIVE' ? 1 : 0) : 2 }}"
+      },
+      "id": "c690e0bf-ca24-47e7-a4d0-ac1cdad9a7bb",
+      "position": [
+        1040,
+        0
+      ]
+    },
+    {
+      "name": "Send to Meta (TEST sender)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "credentials": {
+        "whatsAppApi": {
+          "id": "__CRED_WA_TEST__",
+          "name": "WA – TEST sender"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.request.url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "whatsAppApi",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.request.body) }}",
+        "options": {
+          "timeout": 20000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "onError": "continueErrorOutput",
+      "id": "1949fee2-7d5d-46ec-a224-23d9f2f50b81",
+      "position": [
+        1300,
+        -200
+      ]
+    },
+    {
+      "name": "Send to Meta (LIVE sender)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "credentials": {
+        "whatsAppApi": {
+          "id": "__CRED_WA_LIVE__",
+          "name": "WA – LIVE sender"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.request.url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "whatsAppApi",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.request.body) }}",
+        "options": {
+          "timeout": 20000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "onError": "continueErrorOutput",
+      "id": "0fb76285-0875-4b31-a011-d89f0b9a9b6d",
+      "position": [
+        1300,
+        200
+      ]
+    },
+    {
+      "name": "Classify Meta Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Turn the Meta HTTP result into accepted / failed / uncertain.\n// Rule: a timeout or dropped connection is UNCERTAIN (Meta may have accepted it) - never auto-resent.\nconst prep = $('Build Meta Request').first().json.prep;\nconst res = $json;\nconst out = { log_id: prep.log_id, outcome: 'failed', whatsapp_message_id: null, http_status: null,\n              error_code: null, error_class: 'unknown', is_retryable: false, failure_reason: null };\n\nconst PERM = {\n  authentication: [0, 190],\n  authorization:  [3, 10, 131005],\n  validation:     [100, 131008, 131009, 131021, 131030, 131051],\n  template:       [132000, 132001, 132005, 132007, 132012, 132015, 132016, 132068, 132069, 135000],\n  policy:         [368, 131031, 131047, 131050],\n  configuration:  [131037, 131042, 131045, 133010],\n  delivery_failed:[131026],\n};\nconst RETRY = { rate_limit: [4, 80007, 130429, 131048, 131056], network: [1, 2, 131000, 131016, 131057], policy: [131049] };\nconst classOf = (code) => {\n  for (const [k, v] of Object.entries(RETRY)) if (v.includes(code)) return [k, true];\n  for (const [k, v] of Object.entries(PERM)) if (v.includes(code)) return [k, false];\n  if (code >= 200 && code <= 299) return ['authorization', false];\n  return null;\n};\n\nif (res.statusCode === undefined && res.error !== undefined) {\n  // n8n-level error: no HTTP response at all\n  const e = res.error || {};\n  const msg = String(e.message || e.description || e || '');\n  const code = String(e.code || e.cause?.code || '');\n  const text = msg + ' ' + code;\n  out.failure_reason = msg.slice(0, 300);\n  if (/credential/i.test(text)) {\n    out.error_class = 'configuration'; out.is_retryable = false;              // definitely not sent\n  } else if (/ECONNREFUSED|ENOTFOUND|EAI_AGAIN|getaddrinfo|CERT_|certificate/i.test(text)) {\n    out.error_class = 'network'; out.is_retryable = true;                     // never reached Meta\n  } else if (/timeout|timed out|ETIMEDOUT|ECONNABORTED|ECONNRESET|socket hang up|EPIPE|aborted/i.test(text)) {\n    out.outcome = 'uncertain'; out.error_class = 'uncertain_delivery';        // may have reached Meta\n  } else {\n    out.outcome = 'uncertain'; out.error_class = 'uncertain_delivery';\n  }\n  out.error_code = code || null;\n  return { json: out };\n}\n\nout.http_status = Number(res.statusCode);\nconst b = (typeof res.body === 'string') ? (() => { try { return JSON.parse(res.body); } catch { return {}; } })() : (res.body || {});\nif (out.http_status >= 200 && out.http_status < 300) {\n  const id = b?.messages?.[0]?.id;\n  if (id) { out.outcome = 'accepted'; out.whatsapp_message_id = id; out.error_class = null; }\n  else { out.outcome = 'uncertain'; out.error_class = 'uncertain_delivery'; out.failure_reason = '2xx without message id'; }\n  return { json: out };\n}\n\nconst err = b?.error || {};\nconst code = Number(err.code);\nout.error_code = Number.isFinite(code) ? String(code) : String(out.http_status);\nout.failure_reason = String((err.type ? err.type + ': ' : '') + (err.message || err.error_user_msg || 'HTTP ' + out.http_status)).slice(0, 300);\nconst c = Number.isFinite(code) ? classOf(code) : null;\nif (c) { [out.error_class, out.is_retryable] = c; }\nelse if (out.http_status === 429) { out.error_class = 'rate_limit'; out.is_retryable = true; }\nelse if (out.http_status >= 500) { out.error_class = 'network'; out.is_retryable = true; }\nelse if (out.http_status === 401) { out.error_class = 'authentication'; out.is_retryable = false; }\nelse if (out.http_status === 403) { out.error_class = 'authorization'; out.is_retryable = false; }\nelse { out.error_class = 'validation'; out.is_retryable = false; }\nreturn { json: out };"
+      },
+      "notesInFlow": false,
+      "id": "3d571e14-de2b-4d80-af71-acb797db5682",
+      "position": [
+        1560,
+        0
+      ]
+    },
+    {
+      "name": "Record Send Result",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_complete_send($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json) ] }}"
+        }
+      },
+      "id": "dc03f37b-b4c7-40c4-afb1-30cf20cf291a",
+      "position": [
+        1820,
+        0
+      ]
+    },
+    {
+      "name": "Result (sent)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const prep = $('Build Meta Request').first().json.prep;\nconst cls  = $('Classify Meta Response').first().json;\nconst input = $('Normalize Input').first().json;\nconst r = $json.result || {};\nreturn { json: {\n  status: cls.outcome,                                   // accepted | failed | uncertain\n  reason: cls.outcome === 'accepted' ? null : (cls.error_class + (cls.error_code ? ':' + cls.error_code : '')),\n  retryable: cls.is_retryable === true,\n  error_code: cls.error_code, error_class: cls.error_class,\n  log_id: prep.log_id, whatsapp_message_id: r.whatsapp_message_id || cls.whatsapp_message_id || null,\n  environment: prep.environment, warnings: prep.warnings || [],\n  idempotency_key: prep.idempotency_key, message_type: input.message_type || null,\n  appointment_id: input.appointment_id || null, reminder_job_id: input.reminder_job_id || null,\n} };"
+      },
+      "notesInFlow": false,
+      "id": "89e1e672-298a-480d-aad9-3835c459391b",
+      "position": [
+        2080,
+        0
+      ]
+    },
+    {
+      "name": "Result (not sent)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const prep = $json.prep;\nconst input = $('Normalize Input').first().json;\nconst status = String(prep.decision || 'BLOCKED').toLowerCase();   // dry_run | blocked | duplicate | uncertain | in_progress\nreturn { json: {\n  status, reason: prep.reason || null, retryable: status === 'in_progress',\n  error_code: prep.error_code || null, error_class: status === 'blocked' ? 'validation' : null,\n  log_id: prep.log_id || null, whatsapp_message_id: prep.whatsapp_message_id || null,\n  environment: prep.environment || null, warnings: prep.warnings || [],\n  idempotency_key: prep.idempotency_key || input.idempotency_key || null, message_type: input.message_type || null,\n  appointment_id: input.appointment_id || null, reminder_job_id: input.reminder_job_id || null,\n  dry_run_request: status === 'dry_run' ? $json.request : undefined,\n} };"
+      },
+      "notesInFlow": false,
+      "id": "5c35f2cd-7706-470e-a82e-53b5186906a9",
+      "position": [
+        1560,
+        400
+      ]
+    },
+    {
+      "name": "Return Result",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "parameters": {},
+      "id": "79e7f1e9-649b-498c-a7ba-ae3f9c7a6e58",
+      "position": [
+        2340,
+        200
+      ]
+    }
+  ],
+  "connections": {
+    "Start": {
+      "main": [
+        [
+          {
+            "node": "Normalize Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Input": {
+      "main": [
+        [
+          {
+            "node": "Prepare Send",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Send": {
+      "main": [
+        [
+          {
+            "node": "Build Meta Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Meta Request": {
+      "main": [
+        [
+          {
+            "node": "Route Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Decision": {
+      "main": [
+        [
+          {
+            "node": "Send to Meta (TEST sender)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send to Meta (LIVE sender)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Result (not sent)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send to Meta (TEST sender)": {
+      "main": [
+        [
+          {
+            "node": "Classify Meta Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Classify Meta Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send to Meta (LIVE sender)": {
+      "main": [
+        [
+          {
+            "node": "Classify Meta Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Classify Meta Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Meta Response": {
+      "main": [
+        [
+          {
+            "node": "Record Send Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Send Result": {
+      "main": [
+        [
+          {
+            "node": "Result (sent)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Result (sent)": {
+      "main": [
+        [
+          {
+            "node": "Return Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Result (not sent)": {
+      "main": [
+        [
+          {
+            "node": "Return Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": false,
+    "errorWorkflow": "__WF_WA-04__"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "clinicAutomationKey": "WA-02",
+    "folder": "00 - CORE"
+  }
+}

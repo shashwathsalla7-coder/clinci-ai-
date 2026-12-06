@@ -1,0 +1,528 @@
+{
+  "name": "WA-09 Clinic WhatsApp Setup",
+  "nodes": [
+    {
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## WA-09 Clinic WhatsApp Setup (platform admin)\n`POST /webhook/wa/platform/whatsapp-setup` with `Authorization: Bearer <platform_admin_token>`\nBody: `{ \"clinic_slug\": \"...\", \"action\": \"...\", \"environment\": \"TEST_API\" | \"LIVE\", \"only\": [\"template\", ...] }`\n\n- **check** – app connected to the clinic's WhatsApp account? phone status + quality\n- **connect** – connect our app (delivery reports + replies start arriving)\n- **submit_templates** – send DRAFT / REJECTED templates to Meta\n- **fix_template** – re-send the stored text of the named templates\n- **sync_status** – read approval status from Meta\n\nAnswer: `{ ok, report: [plain lines] }`. LIVE needs the LIVE credential (the LIVE node is disabled until it exists).",
+        "width": 620,
+        "height": 320
+      },
+      "id": "c1fbfefd-63f9-4c9b-afab-eb1d108a0154",
+      "position": [
+        0,
+        -600
+      ]
+    },
+    {
+      "name": "Platform: WhatsApp Setup",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "webhookId": "96ccc8d5-24e4-4779-a425-ff635fcd7bf8",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "wa/platform/whatsapp-setup",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "3a8e23fe-476f-4821-a692-80777b3f2f8f",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Extract Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// WA-09: the admin token arrives in the Authorization header; the body names the clinic and the action.\nconst hook = $('Platform: WhatsApp Setup').first().json;\nconst b = (hook.body && typeof hook.body === 'object' && !Array.isArray(hook.body)) ? hook.body : {};\nreturn [{ json: { source: 'platform', signature: (hook.headers || {})['authorization'] || '',\n                  request: { clinic_slug: b.clinic_slug ?? null, clinic_id: b.clinic_id ?? null, action: b.action ?? null,\n                             environment: b.environment ?? 'TEST_API', only: Array.isArray(b.only) ? b.only : undefined } } }];"
+      },
+      "notesInFlow": false,
+      "id": "801893ff-d4fe-4ea2-a99a-9f78428bb635",
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "name": "Verify Platform Token",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_verify_signature($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ source: 'platform', signature: $json.signature }) ] }}"
+        }
+      },
+      "id": "c9e2db22-0e9b-443d-ae2c-2c6b71586992",
+      "position": [
+        520,
+        0
+      ]
+    },
+    {
+      "name": "Token Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b77cd4e8-3a49-45d7-a348-928683f62836",
+              "leftValue": "={{ !!($json.result.valid === true) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "501d873c-59a0-4bdf-a04b-d8578568b75f",
+      "position": [
+        780,
+        0
+      ]
+    },
+    {
+      "name": "Reject (401)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ ({ ok: false, error: 'unauthorized' }) }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "40fb1488-e523-45cb-a559-28bdf0ca2ef4",
+      "position": [
+        1040,
+        400
+      ]
+    },
+    {
+      "name": "Plan Meta Calls",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_whatsapp_setup_plan($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($('Extract Request').first().json.request) ] }}"
+        }
+      },
+      "id": "d1d01144-110e-4396-a5b8-c3fe1c2262e7",
+      "position": [
+        1040,
+        0
+      ]
+    },
+    {
+      "name": "Plan OK?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "090c58de-2f9b-4f49-a77c-886da3d1b74b",
+              "leftValue": "={{ !!($json.result.ok === true) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "26aa64cf-b58a-4856-a03c-096dbdaf7b02",
+      "position": [
+        1300,
+        0
+      ]
+    },
+    {
+      "name": "Refuse (400)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.result }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "6286743a-ee7c-42d0-a9f6-a258a2726416",
+      "position": [
+        1560,
+        400
+      ]
+    },
+    {
+      "name": "One Item Per Call",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// One item per Meta call. Nothing to do → a single \"empty\" item, so the answer still reaches the caller.\nconst plan = $input.first().json.result;\nconst reqs = plan.requests || [];\nif (!reqs.length) return [{ json: { kind: 'none', environment: plan.environment, method: 'GET', url: '', skip: true } }];\nreturn reqs.map((r) => ({ json: { ...r, environment: plan.environment } }));"
+      },
+      "notesInFlow": false,
+      "id": "a8747f99-8932-40d5-ac5b-2043158380eb",
+      "position": [
+        1560,
+        0
+      ]
+    },
+    {
+      "name": "Which Sender",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 2,
+        "output": "={{ $json.environment === 'LIVE' ? 1 : 0 }}"
+      },
+      "id": "ff2e06eb-052c-452b-ae40-b07285b0dfe1",
+      "position": [
+        1820,
+        0
+      ]
+    },
+    {
+      "name": "Call Meta (TEST)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "credentials": {
+        "whatsAppApi": {
+          "id": "__CRED_WA_TEST__",
+          "name": "WA – TEST sender"
+        }
+      },
+      "parameters": {
+        "method": "={{ $json.method }}",
+        "url": "={{ $json.url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "whatsAppApi",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body || {}) }}",
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "4dc9a779-d7cc-4fa9-af9c-2241d6a64bdd",
+      "position": [
+        2080,
+        -200
+      ]
+    },
+    {
+      "name": "Call Meta (LIVE)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "credentials": {
+        "whatsAppApi": {
+          "id": "__CRED_WA_LIVE__",
+          "name": "WA – LIVE sender"
+        }
+      },
+      "parameters": {
+        "method": "={{ $json.method }}",
+        "url": "={{ $json.url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "whatsAppApi",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body || {}) }}",
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput",
+      "disabled": true,
+      "id": "9fb138e5-ac30-473c-aae2-4ab6467b5458",
+      "position": [
+        2080,
+        200
+      ]
+    },
+    {
+      "name": "Collect Answers",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Pair every Meta answer with the call that produced it (same order), for wa.fn_whatsapp_setup_result.\nconst plan = $('Plan Meta Calls').first().json.result;\nconst calls = $('One Item Per Call').all().map((i) => i.json);\nconst answers = $input.all().map((i) => i.json || {});\nconst results = calls.filter((c) => !c.skip).map((c, i) => {\n  const a = answers[i] || {};\n  const body = (typeof a.body === 'string') ? (() => { try { return JSON.parse(a.body); } catch { return {}; } })() : (a.body || {});\n  // a disabled LIVE node passes the call through unchanged: no statusCode → \"no answer\"\n  return { kind: c.kind, name: c.name || null, template_id: c.template_id || null, status: Number(a.statusCode) || 0, body };\n});\nreturn [{ json: { clinic_id: plan.clinic_id, environment: plan.environment, action: plan.action, results } }];"
+      },
+      "notesInFlow": false,
+      "id": "2f05a88c-efe5-4269-a85c-25a88c9b3ad0",
+      "position": [
+        2340,
+        0
+      ]
+    },
+    {
+      "name": "Record Results",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_whatsapp_setup_result($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json) ] }}"
+        }
+      },
+      "id": "ef40b7fb-fa73-412b-a141-c022de7852ba",
+      "position": [
+        2600,
+        0
+      ]
+    },
+    {
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.result }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "e7853a98-83e9-4729-abd8-5661a199bcfc",
+      "position": [
+        2860,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Platform: WhatsApp Setup": {
+      "main": [
+        [
+          {
+            "node": "Extract Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Request": {
+      "main": [
+        [
+          {
+            "node": "Verify Platform Token",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Platform Token": {
+      "main": [
+        [
+          {
+            "node": "Token Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Token Valid?": {
+      "main": [
+        [
+          {
+            "node": "Plan Meta Calls",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject (401)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan Meta Calls": {
+      "main": [
+        [
+          {
+            "node": "Plan OK?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan OK?": {
+      "main": [
+        [
+          {
+            "node": "One Item Per Call",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Refuse (400)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One Item Per Call": {
+      "main": [
+        [
+          {
+            "node": "Which Sender",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Which Sender": {
+      "main": [
+        [
+          {
+            "node": "Call Meta (TEST)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Call Meta (LIVE)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Meta (TEST)": {
+      "main": [
+        [
+          {
+            "node": "Collect Answers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Meta (LIVE)": {
+      "main": [
+        [
+          {
+            "node": "Collect Answers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect Answers": {
+      "main": [
+        [
+          {
+            "node": "Record Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Results": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "saveDataSuccessExecution": "none",
+    "errorWorkflow": "__WF_WA-04__"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "clinicAutomationKey": "WA-09",
+    "folder": "00 - CORE"
+  }
+}

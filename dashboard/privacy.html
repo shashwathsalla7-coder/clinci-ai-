@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy Notice</title>
+<style>
+:root { --page:#f9f9f7; --card:#fff; --ink:#0b0b0b; --ink2:#52514e; --line:#e6e5e0; --accent:#0d366b; --warn:#8a5a00; --warn-bg:#fdf0d2; color-scheme: light; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --page:#0d0d0d; --card:#161615; --ink:#f0efec; --ink2:#c3c2b7; --line:#2c2c2a; --accent:#9ec5f4; --warn:#f5c04d; --warn-bg:#352a0c; color-scheme: dark; } }
+:root[data-theme="dark"] { --page:#0d0d0d; --card:#161615; --ink:#f0efec; --ink2:#c3c2b7; --line:#2c2c2a; --accent:#9ec5f4; --warn:#f5c04d; --warn-bg:#352a0c; color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; }
+h1 { font-size: 26px; margin: 8px 0 4px; letter-spacing: -.01em; } h2 { font-size: 18px; margin: 28px 0 6px; }
+.muted { color: var(--ink2); font-size: 14px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin: 16px 0; }
+.draft { background: var(--warn-bg); color: var(--warn); padding: 10px 12px; border-radius: 10px; font-size: 14px; }
+ul { padding-left: 20px; } li { margin: 4px 0; }
+a { color: var(--accent); }
+.lang { display: flex; gap: 8px; flex-wrap: wrap; } .lang a { font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <p class="draft"><b>DRAFT for legal review.</b> Fill in the grievance officer and have a lawyer check this notice before it is shown to patients.</p>
+  <h1>Privacy Notice</h1>
+  <p class="muted">{{clinic_name}} · {{clinic_phone}} · Last updated {{updated}}</p>
+  <div class="lang"><a href="#en">English</a><a href="#te">తెలుగు</a><a href="#hi">हिन्दी</a></div>
+
+  <section id="en">
+  <p>This notice explains, in simple words, what information {{clinic_name}} ("we") keeps about you when you book or manage an appointment by phone, WhatsApp or online, why we keep it, and what you can do about it. It follows India's Digital Personal Data Protection Act, 2023 and Rules, 2025.</p>
+
+  <h2>1. What we collect</h2>
+  <ul>
+    <li><b>Your name and mobile number</b>, and your email only if you give it.</li>
+    <li><b>Your appointments</b>: doctor, date, time and whether you came.</li>
+    <li><b>Your choices</b>: whether you agreed to WhatsApp messages, and when.</li>
+    <li><b>Your WhatsApp messages to us</b> and the messages we send you.</li>
+    <li><b>Phone calls with our automated receptionist</b>: the call is turned into text so it can book for you. Please do not share medical details on the call; tell the doctor at your visit.</li>
+  </ul>
+  <p>We do <b>not</b> collect your medical records, test results or payment details through these services.</p>
+
+  <h2>2. Why we use it</h2>
+  <ul>
+    <li>To book, confirm, remind you of, move or cancel your appointment.</li>
+    <li>To send a follow-up reminder or a feedback request, only if you agreed.</li>
+    <li>To call you back when you ask for help, and in an emergency message, to tell you to call 108.</li>
+  </ul>
+  <p>We never sell your information and never use it for advertising.</p>
+
+  <h2>3. Your consent and how to take it back</h2>
+  <p>We send WhatsApp messages only if you said yes. You can stop any time: reply <b>STOP</b> on WhatsApp. Reply <b>START</b> to receive messages again. Stopping does not cancel your appointment.</p>
+
+  <h2>4. Who else handles it</h2>
+  <p>Only service providers that help us run appointments: our appointment calendar provider, WhatsApp (Meta) to deliver messages, our automated phone receptionist service, and our secure cloud server. They may use your information only for these tasks.</p>
+
+  <h2>5. How long we keep it</h2>
+  <ul>
+    <li>Text of WhatsApp messages you send us: deleted automatically after <b>{{days_inbound}} days</b>.</li>
+    <li>Your number in our message records: removed after <b>{{days_phone}} days</b>.</li>
+    <li>Appointment history: kept while you are our patient, or as long as the law requires, then deleted.</li>
+  </ul>
+
+  <h2>6. Your rights</h2>
+  <ul>
+    <li><b>See your data:</b> send <b>MY DATA</b> on WhatsApp. We send you a copy within 7 days.</li>
+    <li><b>Delete your data:</b> send <b>DELETE MY DATA</b>. We confirm with you and delete it within 7 days, except records the law requires the clinic to keep.</li>
+    <li><b>Correct your data:</b> call us on {{clinic_phone}}.</li>
+    <li><b>Nominate someone</b> to use these rights for you if you cannot: tell us at the clinic.</li>
+    <li><b>Complain:</b> contact our grievance officer below. If you are not satisfied, you can complain to the Data Protection Board of India.</li>
+  </ul>
+
+  <h2>7. Grievance officer</h2>
+  <div class="card">
+    <p><b>Name:</b> {{grievance_name}}<br><b>Phone:</b> {{clinic_phone}}<br><b>Email:</b> {{grievance_email}}</p>
+    <p class="muted">We reply within 7 days.</p>
+  </div>
+
+  <h2>8. Security</h2>
+  <p>Your information is stored on a protected server. Staff need a personal login to see it, and every change is recorded. If your data is ever exposed, we will tell you and the Data Protection Board as the law requires.</p>
+  </section>
+
+  <section id="te" class="card">
+  <h2>తెలుగులో సారాంశం</h2>
+  <p>మీ పేరు, మొబైల్ నంబర్, అపాయింట్‌మెంట్ వివరాలు మరియు మీరు పంపిన WhatsApp మెసేజ్‌లను అపాయింట్‌మెంట్‌ల కోసం మాత్రమే వాడుతాం. మేము వాటిని ఎవరికీ అమ్మము. WhatsApp మెసేజ్‌లు ఆపాలంటే <b>STOP</b> అని పంపండి. మీ డేటా కాపీ కావాలంటే <b>MY DATA</b>, డిలీట్ చేయాలంటే <b>DELETE MY DATA</b> అని పంపండి. 7 రోజుల్లో సమాధానం ఇస్తాం. ఫిర్యాదుల కోసం {{clinic_phone}} కి కాల్ చేయండి.</p>
+  <p class="muted">Translation to be checked by a native speaker.</p>
+  </section>
+
+  <section id="hi" class="card">
+  <h2>हिन्दी में सारांश</h2>
+  <p>आपका नाम, मोबाइल नंबर, अपॉइंटमेंट की जानकारी और आपके WhatsApp मैसेज हम सिर्फ़ अपॉइंटमेंट के लिए इस्तेमाल करते हैं। हम इन्हें किसी को नहीं बेचते। WhatsApp मैसेज बंद करने के लिए <b>STOP</b> भेजें। अपने डेटा की कॉपी के लिए <b>MY DATA</b>, और डेटा मिटाने के लिए <b>DELETE MY DATA</b> भेजें। हम 7 दिन में जवाब देंगे। शिकायत के लिए {{clinic_phone}} पर कॉल करें।</p>
+  <p class="muted">Translation to be checked by a native speaker.</p>
+  </section>
+</main>
+</body>
+</html>

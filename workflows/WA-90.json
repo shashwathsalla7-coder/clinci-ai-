@@ -1,0 +1,398 @@
+{
+  "name": "WA-90 API Connectivity Test",
+  "nodes": [
+    {
+      "name": "About",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "parameters": {
+        "content": "## WA-90 API Connectivity Test (TEST_API)\nRead-only by default: checks the TEST token, reads the test phone number and the template list, and syncs approval status into `wa.whatsapp_templates`.\n\nThe last node **sends hello_world** to the first number in `test_recipient_allowlist`. It is **disabled**. Enable it only after you approve that one test send.",
+        "width": 520,
+        "height": 240
+      },
+      "id": "f87b215c-c261-4de5-aab9-e65378e985be",
+      "position": [
+        0,
+        -400
+      ]
+    },
+    {
+      "name": "Run Test",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "parameters": {},
+      "id": "8bba0671-5f9f-4dc8-a637-d198a28d24e5",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "name": "Health Snapshot",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_health_snapshot($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({}) ] }}"
+        }
+      },
+      "id": "786a2ef0-ed4b-4f2a-ac89-acc06b78b0fb",
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "name": "Targets",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Connectivity test for ONE clinic's TEST_API number (default: the pilot clinic).\nconst s = $input.first().json.result || {};\nconst slug = 'pilot-clinic';\nconst clinic = (s.clinics || []).find((c) => c.slug === slug);\nif (!clinic) throw new Error('Clinic ' + slug + ' not found.');\nconst acc = (s.accounts || []).find((a) => a.clinic_id === clinic.clinic_id && a.environment === 'TEST_API');\nif (!acc) throw new Error('Clinic ' + slug + ' has no TEST_API WhatsApp number (platform action register_whatsapp).');\nconst v = acc.graph_api_version;\nreturn [{ json: {\n  clinic_id: clinic.clinic_id,\n  phone_url: 'https://graph.facebook.com/' + v + '/' + acc.phone_number_id + '?fields=display_phone_number,verified_name,quality_rating,code_verification_status,platform_type,messaging_limit_tier',\n  templates_url: 'https://graph.facebook.com/' + v + '/' + acc.waba_id + '/message_templates?fields=name,status,language,category,rejected_reason&limit=100',\n  subscribe_url: 'https://graph.facebook.com/' + v + '/' + acc.waba_id + '/subscribed_apps',\n  allowlist: clinic.test_recipient_allowlist || [],\n} }];"
+      },
+      "notesInFlow": false,
+      "id": "0d8e401a-d91f-4cd3-a1e2-17c4c39d8eda",
+      "position": [
+        520,
+        0
+      ]
+    },
+    {
+      "name": "Get Phone Number (TEST)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "credentials": {
+        "whatsAppApi": {
+          "id": "__CRED_WA_TEST__",
+          "name": "WA – TEST sender"
+        }
+      },
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.phone_url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "whatsAppApi",
+        "options": {
+          "timeout": 20000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "1626d702-9466-4a3a-ac8c-74f072fd8584",
+      "position": [
+        780,
+        0
+      ]
+    },
+    {
+      "name": "List Templates (TEST)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "credentials": {
+        "whatsAppApi": {
+          "id": "__CRED_WA_TEST__",
+          "name": "WA – TEST sender"
+        }
+      },
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Targets').first().json.templates_url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "whatsAppApi",
+        "options": {
+          "timeout": 20000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "774123e5-2673-4a72-a39a-14f14042eb59",
+      "position": [
+        1040,
+        0
+      ]
+    },
+    {
+      "name": "Sync Template Status",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_sync_templates($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify({ clinic_id: $('Targets').first().json.clinic_id, environment: 'TEST_API', templates: $json.body?.data ?? [] }) ] }}"
+        }
+      },
+      "id": "f489dd1f-86b9-49c9-a6f6-3d87a87fba48",
+      "position": [
+        1300,
+        0
+      ]
+    },
+    {
+      "name": "Subscribe App to WhatsApp Account (TEST)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "credentials": {
+        "whatsAppApi": {
+          "id": "__CRED_WA_TEST__",
+          "name": "WA – TEST sender"
+        }
+      },
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Targets').first().json.subscribe_url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "whatsAppApi",
+        "options": {
+          "timeout": 20000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput",
+      "id": "c7a390fc-94f4-4f58-a0d7-a3ba6638f251",
+      "position": [
+        1560,
+        0
+      ]
+    },
+    {
+      "name": "Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const run = 'api_' + new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14) + '_' + $execution.id;\nconst out = [];\nconst t = (scenario, pass, details) => out.push({ json: { run_id: run, scenario, environment: 'TEST_API', result: pass ? 'PASS' : 'FAIL', details } });\nconst ph = $('Get Phone Number (TEST)').first().json;\nconst tp = $('List Templates (TEST)').first().json;\nconst sync = $('Sync Template Status').first().json.result || {};\nt('API-1 Token valid and phone number readable', ph.statusCode === 200, { status: ph.statusCode, body: ph.statusCode === 200 ? ph.body : ph.body?.error });\nt('API-2 Templates readable', tp.statusCode === 200 && Array.isArray(tp.body?.data), { status: tp.statusCode, count: tp.body?.data?.length });\n// Only a real template list from Meta counts as a sync (an expired token returns 401 and an empty list).\nt('API-3 Template registry synced', sync.ok === true && tp.statusCode === 200 && Array.isArray(tp.body?.data), { ...sync, meta_status: tp.statusCode });\n// Without this subscription Meta sends NO delivery statuses or patient replies to the webhook.\nlet sb = {}; try { sb = $('Subscribe App to WhatsApp Account (TEST)').first().json || {}; } catch (e) { /* not executed */ }\nt('API-4 App subscribed to the WhatsApp account (webhooks enabled)', sb.statusCode === 200 && sb.body?.success === true,\n  { status: sb.statusCode, body: sb.statusCode === 200 ? sb.body : (sb.body?.error || sb.error?.message) });\nreturn out;"
+      },
+      "notesInFlow": false,
+      "id": "61434169-4102-40b0-a323-c75c163cf399",
+      "position": [
+        1820,
+        0
+      ]
+    },
+    {
+      "name": "Record Test Results",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "credentials": {
+        "postgres": {
+          "id": "__CRED_WA_POSTGRES__",
+          "name": "WA Postgres (whatsapp_automation)"
+        }
+      },
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT wa.fn_record_test_result($1::jsonb) AS result;",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json) ] }}"
+        }
+      },
+      "id": "68399e94-eb19-4dd4-a7ef-c3d3fa5d8a9b",
+      "position": [
+        2080,
+        0
+      ]
+    },
+    {
+      "name": "hello_world Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Sends ONLY to the first number in test_recipient_allowlist. The send node is disabled until the operator approves.\nconst tg = $('Targets').first().json;\nconst allow = tg.allowlist || [];\nif (!allow.length) throw new Error('test_recipient_allowlist is empty for this clinic - add your own verified test number first.');\nconst hour = new Date().toISOString().slice(0, 13).replace(/[-T]/g, '');\nreturn [{ json: { clinic_id: tg.clinic_id, patient_phone: allow[0], template_name: 'hello_world', template_language: 'en_US', template_variables: [],\n                  consent_status: true, message_type: 'connectivity_test', idempotency_key: 'hello_world:' + hour, environment: 'TEST_API' } }];"
+      },
+      "notesInFlow": false,
+      "id": "74938e03-fdc6-4314-a796-68436ae1928d",
+      "position": [
+        2340,
+        0
+      ]
+    },
+    {
+      "name": "Send hello_world (enable only after approval)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "__WF_WA-02__"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "disabled": true,
+      "id": "f6e0bbc3-65b6-461a-a101-a9f91e8f6eb8",
+      "position": [
+        2600,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Run Test": {
+      "main": [
+        [
+          {
+            "node": "Health Snapshot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Health Snapshot": {
+      "main": [
+        [
+          {
+            "node": "Targets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Targets": {
+      "main": [
+        [
+          {
+            "node": "Get Phone Number (TEST)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Phone Number (TEST)": {
+      "main": [
+        [
+          {
+            "node": "List Templates (TEST)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List Templates (TEST)": {
+      "main": [
+        [
+          {
+            "node": "Sync Template Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sync Template Status": {
+      "main": [
+        [
+          {
+            "node": "Subscribe App to WhatsApp Account (TEST)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Subscribe App to WhatsApp Account (TEST)": {
+      "main": [
+        [
+          {
+            "node": "Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report": {
+      "main": [
+        [
+          {
+            "node": "Record Test Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Test Results": {
+      "main": [
+        [
+          {
+            "node": "hello_world Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "hello_world Input": {
+      "main": [
+        [
+          {
+            "node": "Send hello_world (enable only after approval)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "callerPolicy": "workflowsFromSameOwner",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": false,
+    "errorWorkflow": "__WF_WA-04__"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "clinicAutomationKey": "WA-90",
+    "folder": "04 - TESTING"
+  }
+}

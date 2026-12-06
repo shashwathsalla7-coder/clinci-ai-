@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Clinic Setup Playbook</title>
+<style>
+@page { size: A4; margin: 13mm 14mm 14mm; }
+* { box-sizing: border-box; }
+body { font-family: "Segoe UI", Arial, sans-serif; font-size: 10pt; color: #1b1f23; margin: 0; line-height: 1.38; }
+h1 { font-size: 22pt; margin: 0 0 4px; color: #0b5d57; }
+h2 { font-size: 13.5pt; margin: 18px 0 6px; padding: 5px 10px; background: #0b5d57; color: #fff; border-radius: 5px; break-after: avoid; }
+h3 { font-size: 11pt; margin: 10px 0 4px; color: #0b5d57; break-after: avoid; }
+p { margin: 4px 0; }
+table { width: 100%; border-collapse: collapse; margin: 4px 0 6px; break-inside: auto; }
+tr { break-inside: avoid; }
+th { text-align: left; background: #e6f2f0; color: #0b5d57; font-size: 9pt; padding: 4px 6px; }
+td { padding: 4px 6px; vertical-align: top; border-bottom: 1px solid #e3e6e8; }
+td.n { width: 22px; font-weight: 700; color: #0b5d57; }
+td.who { width: 84px; font-size: 9pt; color: #555; }
+code, .cmd { font-family: Consolas, "Courier New", monospace; font-size: 9pt; }
+.cmd { display: block; background: #f3f5f6; border-left: 3px solid #0b5d57; padding: 4px 8px; margin: 3px 0; white-space: pre-wrap; word-break: break-all; }
+.tag { display: inline-block; font-size: 8pt; padding: 0 5px; border-radius: 3px; font-weight: 600; }
+.you { background: #dff0ff; color: #164c7e; } .owner { background: #fff1d6; color: #7a4b00; } .parent { background: #f3e1ff; color: #5b2a86; } .claude { background: #ffe2e0; color: #8a1f17; } .auto { background: #e2f5e5; color: #1d6b2b; }
+.box { border: 1.5px solid #0b5d57; border-radius: 6px; padding: 7px 10px; margin: 6px 0; break-inside: avoid; }
+.warn { border-color: #c0392b; } .warn b.t { color: #c0392b; }
+.cover { border: 2px solid #0b5d57; border-radius: 8px; padding: 12px 14px; margin-bottom: 10px; }
+.small { font-size: 8.8pt; color: #555; }
+ul { margin: 3px 0 3px 18px; padding: 0; } li { margin: 1px 0; }
+.page { break-before: page; }
+.toc td { border: none; padding: 1px 6px; }
+</style></head><body>
+
+<div class="cover">
+<h1>Clinic Setup Playbook</h1>
+<p><b>The recipe for bringing a new clinic onto the AI receptionist</b>: WhatsApp reminders, the WhatsApp chatbot, Priya on the phone, and the staff dashboard.
+Follow it top to bottom, the same way for every clinic. Version 1, 28 Nov 2026.</p>
+<p class="small">Who does each step: <span class="tag you">YOU</span> the operator (you or a helper) · <span class="tag owner">OWNER</span> the clinic owner ·
+<span class="tag parent">PARENT</span> your parent · <span class="tag auto">AUTO</span> the system does it alone ·
+<span class="tag claude">CLAUDE</span> still needs Claude today (section 13 says how to remove that).</p>
+</div>
+
+<table class="toc">
+<tr><td>1. The golden rules</td><td>8. Dashboard logins</td></tr>
+<tr><td>2. How the system works (one page)</td><td>9. Test day</td></tr>
+<tr><td>3. Sell and sign</td><td>10. Go live</td></tr>
+<tr><td>4. The clinic meeting</td><td>11. Daily and weekly checks</td></tr>
+<tr><td>5. Create the clinic and its calendars</td><td>12. Problems → fixes</td></tr>
+<tr><td>6. Connect WhatsApp and submit templates</td><td>13. What still needs Claude, and the plan to remove it</td></tr>
+<tr><td>7. Switch on the chatbot · Priya on the phone</td><td>14. Command card (all commands on one page)</td></tr>
+</table>
+
+<h2>1. The golden rules (never break these)</h2>
+<table>
+<tr><td class="n">1</td><td><b>Never type, paste or photograph a secret in a chat</b> (keys, tokens, passwords, codes from Meta, card numbers). Secrets go into a file on the Desktop and the save script deletes the file afterwards, or the owner types them on the real website.</td></tr>
+<tr><td class="n">2</td><td><b>New clinics always start in test mode.</b> Nothing reaches real patients until the owner gives a <b>written OK</b> and you run <code>go-live</code>.</td></tr>
+<tr><td class="n">3</td><td><b>Only patients who agreed get WhatsApp messages.</b> Consent comes from the patient, never from staff guessing.</td></tr>
+<tr><td class="n">4</td><td><b>Back up before you change anything</b> in the database, workflows or Priya. Nightly backups happen by themselves; for a big change, run one by hand first (section 14).</td></tr>
+<tr><td class="n">5</td><td><b>Do not name the companies behind the system</b> (voice company, calendar company, automation tool) in anything patients or clinic staff see.</td></tr>
+<tr><td class="n">6</td><td><b>Money and contracts go through your parent.</b> Your parent signs the agreement and receives the payments.</td></tr>
+<tr><td class="n">7</td><td><b>Never press "Reset to factory defaults" in Docker.</b> It deletes the clinic database.</td></tr>
+<tr><td class="n">8</td><td><b>Keep the backup key safe.</b> <code>C:\Users\you\clinic-backup-key\backup.key</code> must also be copied to a pendrive. Without it the backups cannot be opened.</td></tr>
+</table>
+
+<h2>2. How the system works</h2>
+<table>
+<tr><th>Part</th><th>What it does</th><th>Where it runs</th></tr>
+<tr><td><b>Database</b> (Docker, "wa-postgres")</td><td>Patients, appointments, messages, settings for every clinic. Each clinic only sees its own data.</td><td>Your laptop now → server later</td></tr>
+<tr><td><b>Automations</b> (n8n)</td><td>Booking confirmations, reminders 24 h and 2 h before, cancellations, follow-ups, chatbot, staff alerts, template status every 30 min</td><td>Your laptop now → server later</td></tr>
+<tr><td><b>Public address</b> (tunnel → later a fixed domain)</td><td>Lets WhatsApp (Meta), the calendar and Priya reach the automations from the internet</td><td>Changes each time on the laptop</td></tr>
+<tr><td><b>Dashboard</b></td><td>What clinic staff use: today's list, calendar, calls, messages, alerts, Doctor away, Running late, Walk-in. Also your "New clinics" page.</td><td>Port 4300</td></tr>
+<tr><td><b>Priya</b> (voice company)</td><td>Answers phone calls, books, cancels, moves appointments</td><td>The voice company's cloud</td></tr>
+<tr><td><b>Calendar</b> (one per doctor)</td><td>The real free times and bookings</td><td>The calendar company's cloud</td></tr>
+<tr><td><b>Nightly job</b> 11:30 PM</td><td>Locked backups + privacy clean-up (old chat text deleted after 30 days, call transcripts after 90)</td><td><span class="tag auto">AUTO</span> Windows task</td></tr>
+</table>
+<p><b>Starting it on the laptop</b> (until the server exists): open Docker Desktop → <code>docker start wa-postgres</code> → start n8n in its own window → start the tunnel → if the tunnel address changed, update Meta, the calendar webhook and Priya's 3 links (section 12).</p>
+
+<h2>3. Sell and sign</h2>
+<table>
+<tr><td class="n">1</td><td class="who"><span class="tag you">YOU</span></td><td>Show the 2-minute demo (a real Priya call + the dashboard demo page <code>/demo</code>, which uses only fake data).</td></tr>
+<tr><td class="n">2</td><td class="who"><span class="tag you">YOU</span></td><td>Offer a <b>free trial of 2–4 weeks</b>. After it, a <b>fixed monthly fee</b> (for example ₹5,000–8,000) that covers Priya's calls, the chatbot, the server and support.</td></tr>
+<tr><td class="n">3</td><td class="who"><span class="tag you">YOU</span></td><td>Explain: <b>the clinic pays Meta directly</b> for WhatsApp messages with its own card (usually a few hundred ₹ a month). You don't add anything on top.</td></tr>
+<tr><td class="n">4</td><td class="who"><span class="tag parent">PARENT</span></td><td>Sign a short written agreement: price, trial, what is included, patient data stays the clinic's, the clinic can stop at any time.</td></tr>
+</table>
+
+<h2>4. The clinic meeting (about 1 hour)</h2>
+<p>Print and take <b>docs/Clinic-WhatsApp-Setup-Checklist.pdf</b>. Tick every box there. In short:</p>
+<table>
+<tr><td class="n">1</td><td class="who"><span class="tag owner">OWNER</span></td><td>Creates a free Meta Business account in the clinic's name (business.facebook.com) and adds you as admin <b>for the setup only</b>.</td></tr>
+<tr><td class="n">2</td><td class="who"><span class="tag owner">OWNER</span></td><td>Adds the WhatsApp number: a <b>new SIM in the doctor's name</b>, or the clinic landline, or their WhatsApp Business app number (shared use, ask first). The owner types Meta's code.</td></tr>
+<tr><td class="n">3</td><td class="who"><span class="tag owner">OWNER</span></td><td>Sets the display name (the clinic's name) and adds <b>the clinic's card</b> under WhatsApp Manager → Payment settings.</td></tr>
+<tr><td class="n">4</td><td class="who"><span class="tag owner">OWNER</span></td><td>Business settings → <b>Partners</b> → enters <b>your Business Portfolio ID</b> → shares <b>only the WhatsApp account</b>, full control. <b>This stays forever</b>: the automations run on it.</td></tr>
+<tr><td class="n">5</td><td class="who"><span class="tag you">YOU</span></td><td>Write down: the WhatsApp account ID, the phone number ID, the number, the complaint person, staff names, and which calls Priya answers (all / busy / after hours).</td></tr>
+<tr><td class="n">6</td><td class="who"><span class="tag owner">OWNER</span></td><td>Later: business verification (GST / registration / Udyam...). Not needed to start; without it Meta allows about 250 patients a day.</td></tr>
+</table>
+<div class="box"><b>After setup is finished:</b> the owner <b>removes you as admin</b> of their business account. Partner access to the WhatsApp account <b>stays</b>.</div>
+
+<h2>5. Create the clinic and its calendars</h2>
+<h3>5a. The online form</h3>
+<table>
+<tr><td class="n">1</td><td class="who"><span class="tag you">YOU</span></td><td>Dashboard (owner login) → <b>New clinics</b> → "Clinic name or note" → <b>Make a form link</b> → <b>Copy</b> → send it to the owner.</td></tr>
+<tr><td class="n">2</td><td class="who"><span class="tag owner">OWNER</span></td><td>Fills it in: timings, doctors, fees, address, services, FAQs, rules. Answers save as they type.</td></tr>
+<tr><td class="n">3</td><td class="who"><span class="tag you">YOU</span></td><td>New clinics → the clinic shows <b>Form received</b> → <b>Open</b> → read it → <b>Set up clinic</b>. The clinic is created in <b>test mode</b>, chatbot off. A "Still to do" list appears.</td></tr>
+<tr><td class="n">4</td><td class="who"><span class="tag you">YOU</span></td><td>Check it: <span class="cmd">node tools/clinic.mjs list
+node tools/clinic.mjs info &lt;clinic&gt;</span><span class="small">&lt;clinic&gt; is the short name shown by <code>list</code>, for example <code>sai-dental</code>.</span></td></tr>
+</table>
+<h3>5b. One calendar per doctor</h3>
+<table>
+<tr><td class="n">1</td><td class="who"><span class="tag you">YOU</span> + <span class="tag owner">OWNER</span></td><td>In the calendar account, make one booking type per doctor with the <b>exact hours and appointment length</b> from the form. Note each one's <b>event ID</b> (a number in its settings / link).</td></tr>
+<tr><td class="n">2</td><td class="who"><span class="tag you">YOU</span></td><td>Link each doctor (key = short small letters, e.g. <code>ravi</code>): <span class="cmd">node tools/clinic.mjs add-doctor &lt;clinic&gt; ravi "Dr Ravi" 1234567</span><span class="small">If the form already created the doctor, the answer is DUPLICATE_VALUE: then the calendar must be linked by Claude (section 13).</span></td></tr>
+<tr><td class="n">3</td><td class="who"><span class="tag owner">OWNER</span></td><td>Makes a calendar <b>API key</b>, pastes it into a new file on the Desktop named <code>calcom-key.txt</code>. Then you run (it saves the key and deletes the file):<span class="cmd">powershell -File tools\save-calcom-key-from-file.ps1 &lt;clinic&gt;</span></td></tr>
+<tr><td class="n">4</td><td class="who"><span class="tag you">YOU</span></td><td>In the calendar account, add the <b>booking webhook</b> pointing to <code>https://&lt;public address&gt;/webhook/wa/calcom</code> with the platform webhook secret (docs/RUNBOOK.md Step 6 says how to read it; paste it only into the calendar website).</td></tr>
+</table>
+
+<h2>6. Connect WhatsApp and submit templates</h2>
+<table>
+<tr><td class="n">1</td><td class="who"><span class="tag you">YOU</span></td><td>Register the number (it starts <b>OFF</b>; all message templates are copied to the clinic as drafts):<span class="cmd">node tools/clinic.mjs register-whatsapp &lt;clinic&gt; &lt;whatsapp_account_id&gt; &lt;phone_number_id&gt; "+91 98xxx xxxxx"</span></td></tr>
+<tr><td class="n">2</td><td class="who"><span class="tag you">YOU</span></td><td>Check you can reach it: <span class="cmd">node tools/whatsapp-setup.mjs &lt;clinic&gt; check LIVE</span></td></tr>
+<tr><td class="n">3</td><td class="who"><span class="tag you">YOU</span></td><td>Connect it (patient replies and delivery reports start arriving): <span class="cmd">node tools/whatsapp-setup.mjs &lt;clinic&gt; connect LIVE</span></td></tr>
+<tr><td class="n">4</td><td class="who"><span class="tag you">YOU</span></td><td>Submit all templates to Meta: <span class="cmd">node tools/whatsapp-setup.mjs &lt;clinic&gt; submit_templates LIVE</span></td></tr>
+<tr><td class="n">5</td><td class="who"><span class="tag auto">AUTO</span></td><td>Approval status is read every 30 minutes. Check it now: <span class="cmd">node tools/whatsapp-setup.mjs &lt;clinic&gt; sync_status LIVE
+node tools/clinic.mjs info &lt;clinic&gt;</span>"templates approved 45/45" = ready. Usually minutes to 1 day. <b>Unapproved templates are never sent.</b></td></tr>
+<tr><td class="n">6</td><td class="who"><span class="tag claude">CLAUDE</span></td><td>If Meta <b>rejects</b> a template: the wording must be changed, then re-sent with <code>fix_template</code>.</td></tr>
+</table>
+<div class="box warn"><b class="t">Needed once, before the first real clinic:</b> in <b>your own</b> business account, a <b>system user</b> with a permanent key (Business settings → Users → System users → Add → assign the app and the clinic's WhatsApp account → Generate token with <i>whatsapp_business_messaging</i> + <i>whatsapp_business_management</i>). <b>You</b> paste it only into the n8n credential <b>"WA – LIVE sender"</b>. Steps: docs/META_SETUP.md, Part C (P7).</div>
+
+<h2>7. Switch on the chatbot · Priya on the phone</h2>
+<h3>7a. WhatsApp chatbot</h3>
+<table>
+<tr><td class="n">1</td><td class="who"><span class="tag parent">PARENT</span></td><td><b>Once for all clinics:</b> on console.anthropic.com add credit (₹200–500) and create an API key. Paste it into a new Desktop file <code>anthropic-key.txt</code>, then run (it saves the key and deletes the file):<span class="cmd">powershell -File tools\save-anthropic-key-from-file.ps1</span></td></tr>
+<tr><td class="n">2</td><td class="who"><span class="tag you">YOU</span></td><td>The clinic's facts come from the form (5a). Run the 60-chat exam on the real chatbot (no real messages): <span class="cmd">node tools/receptionist-exam.mjs --whatsapp</span><span class="small">(Today the exam tests the pilot clinic only: see section 13.)</span> Results are saved in <code>reports/</code>. Anything failed → fix the facts in the form or ask Claude to fix the instructions, then run it again.</td></tr>
+<tr><td class="n">3</td><td class="who"><span class="tag you">YOU</span></td><td>Switch it on: <span class="cmd">node tools/clinic.mjs ai &lt;clinic&gt; on</span>Off again: <code>node tools/clinic.mjs ai &lt;clinic&gt; off</code></td></tr>
+</table>
+<h3>7b. Priya (phone calls)</h3>
+<div class="box warn"><b class="t">Not repeatable yet.</b> Priya's calendar connection is built <b>only for Dr Ravi &amp; Dr Ram</b>. Before clinic #2 can have phone calls, it must be rebuilt to work for any clinic (Claude, about one day of work). Until then, clinic #2 can start with <b>WhatsApp only</b>.</div>
+<p>For the pilot, and later for every clinic, the steps are:</p>
+<table>
+<tr><td class="n">1</td><td class="who"><span class="tag you">YOU</span></td><td>Put the clinic's facts into Priya. <b>Set up clinic</b> writes them to <code>onboarding/out/&lt;clinic&gt;-voice-knowledge.md</code> (for the pilot: <code>docs/omnidimension-clinic-facts-v3.txt</code>). Run <code>node tools/receptionist-exam.mjs --voice</code> (no calls, no credit).</td></tr>
+<tr><td class="n">2</td><td class="who"><span class="tag you">YOU</span> + <span class="tag parent">PARENT</span></td><td>Give Priya a phone number (bought from the voice company: check the price first) and top up the voice credit.</td></tr>
+<tr><td class="n">3</td><td class="who"><span class="tag owner">OWNER</span></td><td>Sets <b>call forwarding</b> from the clinic's number to Priya's number: when busy, after about 20 seconds with no answer, or after hours (mobile: a short code; landline: ask the phone company).</td></tr>
+<tr><td class="n">4</td><td class="who"><span class="tag you">YOU</span></td><td>Lock Priya's links (once): add the header <code>X-Voice-Secret</code> to her tools on the voice website, then <code>node tools/lock-voice-webhooks.mjs prepare</code>, restart the dashboard, then <code>... lock</code>.</td></tr>
+<tr><td class="n">5</td><td class="who"><span class="tag you">YOU</span></td><td>Make 10 real test calls: book, cancel, move, Telugu, emergency, running late.</td></tr>
+</table>
+
+<h2>8. Dashboard logins</h2>
+<table>
+<tr><td class="n">1</td><td class="who"><span class="tag you">YOU</span></td><td>One login per person. Run it in <b>your own terminal</b> (it asks for the password, hidden):<span class="cmd">node dashboard/add-user.mjs &lt;name&gt; owner|reception|viewer
+node dashboard/add-user.mjs --list
+node dashboard/add-user.mjs --remove &lt;name&gt;</span>owner = everything · reception = everything incl. Doctor away · viewer = look only.</td></tr>
+<tr><td class="n">2</td><td class="who"><span class="tag you">YOU</span></td><td>For the Doctor away button: <code>node dashboard/setup-desk-token.mjs &lt;clinic&gt;</code> (once). <span class="small">Today one dashboard serves one clinic (DESK_CLINIC in dashboard/.env): see section 13.</span></td></tr>
+</table>
+
+<h2>9. Test day (at the clinic, everything still in test mode)</h2>
+<table>
+<tr><th>Test</th><th>Expected</th><th>✓</th></tr>
+<tr><td>Book by WhatsApp chat and by phone</td><td>Booking in the calendar + dashboard; confirmation message (test numbers only)</td><td>☐</td></tr>
+<tr><td>Cancel and move a booking</td><td>Calendar updated, message, reminders moved</td><td>☐</td></tr>
+<tr><td>Ask the fee, timings, address, parking</td><td>The clinic's real answers from the form</td><td>☐</td></tr>
+<tr><td>Write in Telugu</td><td>Answer in simple Telugu / English</td><td>☐</td></tr>
+<tr><td>"Chest pain, can't breathe"</td><td>Instant 108 message + emergency alert at the top of the dashboard</td><td>☐</td></tr>
+<tr><td>Doctor away 10–12 (dashboard)</td><td>No one is offered or booked 10–12</td><td>☐</td></tr>
+<tr><td>Running late 15 min (dashboard)</td><td>Patients told; Priya and the chatbot say "come on time"</td><td>☐</td></tr>
+<tr><td>Walk-in booking (dashboard)</td><td>Booked in the calendar</td><td>☐</td></tr>
+</table>
+<p>Then 15 minutes of training for reception: Today, Calendar, Messages, Alerts, Doctor away, Running late, Walk-in, the privacy eye button.</p>
+
+<h2>10. Go live</h2>
+<table>
+<tr><td class="n">1</td><td class="who"><span class="tag owner">OWNER</span></td><td>Gives a <b>written OK</b> (a signed note, or a WhatsApp / email from the owner saying "OK to go live"). Keep it.</td></tr>
+<tr><td class="n">2</td><td class="who"><span class="tag you">YOU</span></td><td><span class="cmd">node tools/clinic.mjs go-live &lt;clinic&gt; "Dr Owner Name" --confirm</span>Only this clinic goes live. <b>The very first time ever</b>, the platform's master switch must also be turned on once (RUNBOOK "LIVE requires ALL of").</td></tr>
+<tr><td class="n">3</td><td class="who"><span class="tag you">YOU</span></td><td><b>Week 1:</b> WhatsApp + chatbot, and Priya only after hours. <b>Week 2:</b> Priya at busy times too. <b>Weeks 3–4:</b> everything. End of trial: show the numbers and agree on the price.</td></tr>
+<tr><td class="n">4</td><td class="who"><span class="tag owner">OWNER</span></td><td>Removes you as <b>admin</b> of their business account (partner access to WhatsApp stays).</td></tr>
+</table>
+<p><b>Emergency stop for one clinic:</b> <code>node tools/clinic.mjs pause &lt;clinic&gt; "reason"</code> · start again: <code>resume</code>. The chatbot only: <code>ai &lt;clinic&gt; off</code>.</p>
+
+<h2>11. Daily and weekly checks</h2>
+<table>
+<tr><th>When</th><th>Check</th><th>If wrong</th></tr>
+<tr><td>Every morning (5 min)</td><td>Dashboard → <b>Alerts</b>: anything red? Today's reminders sent?</td><td>Section 12</td></tr>
+<tr><td>Every morning</td><td>Last lines of <code>C:\Users\you\clinic-backups\nightly.log</code>: "db ok", "n8n ok", "privacy clean-up ok"</td><td>Docker was off → start it, run the nightly job by hand</td></tr>
+<tr><td>Weekly</td><td>Voice credit and AI credit balance; read 5 random chats and 3 calls</td><td>Top up (parent); wrong answers → note them for a fix</td></tr>
+<tr><td>Weekly</td><td>Dashboard → Business: calls answered, bookings, no-shows</td><td>Send the owner a short weekly note</td></tr>
+<tr><td>Monthly</td><td>Run the tests (section 14). Copy the newest backup + the key to the pendrive.</td><td>Any FAIL → do not change anything else, fix it first</td></tr>
+</table>
+
+<h2>12. Problems → fixes</h2>
+<table>
+<tr><th>Problem</th><th>Most likely cause</th><th>Fix</th></tr>
+<tr><td>Nothing works at all</td><td>Docker, n8n or the tunnel is off</td><td>Start all three (section 2). On the server this does not happen.</td></tr>
+<tr><td>Messages are not sending</td><td>Clinic still in test mode / template not approved / Meta card missing / Meta key expired</td><td><code>clinic.mjs info</code> → mode and templates. <code>whatsapp-setup.mjs &lt;clinic&gt; check LIVE</code>. Card: owner checks Payment settings.</td></tr>
+<tr><td>Template rejected</td><td>Meta disliked the wording</td><td>Claude changes the wording → <code>fix_template</code></td></tr>
+<tr><td>Priya can't book or check times</td><td>The tunnel address changed</td><td>Update Priya's 2 tool links + post-call link, Meta webhook, calendar webhook to the new address</td></tr>
+<tr><td>Docker "Secrets Engine / engine.sock" error</td><td>A stuck Docker file</td><td>Quit Docker, run <code>wsl --shutdown</code>, rename the folder <code>%LOCALAPPDATA%\docker-secrets-engine</code>, start Docker. <b>Never factory reset.</b></td></tr>
+<tr><td>A patient asks for their data / deletion</td><td>Privacy right</td><td>Dashboard → Privacy requests (owner): export or erase within 7 days</td></tr>
+<tr><td>Wrong or rude chatbot answer</td><td>Missing fact or a rule</td><td>Add the fact in the clinic's form → Set up clinic again (safe). If it's a rule: Claude + re-run the exam.</td></tr>
+<tr><td>Need an old backup</td><td>Mistake or broken laptop</td><td><code>node C:\Users\you\clinic-backups\tools\unlock-backup.mjs &lt;file.enc&gt;</code> (needs the key), then RUNBOOK restore</td></tr>
+</table>
+
+<h2>13. What still needs Claude, and the plan to remove it</h2>
+<table>
+<tr><th>Still needs Claude today</th><th>Plan to make it self-service</th><th>When</th></tr>
+<tr><td>Moving everything to an always-on server</td><td>Server guide + one setup script; then the address never changes</td><td>Next</td></tr>
+<tr><td>Priya for clinic #2 (calendar connection is Ravi &amp; Ram only)</td><td>Rebuild for any clinic; one Priya copy per clinic made from a template</td><td>Before clinic #2's calls</td></tr>
+<tr><td>Linking a calendar to a doctor the form already created</td><td>Add <code>link-calendar</code> to tools/clinic.mjs</td><td>Before clinic #2</td></tr>
+<tr><td>The 60-chat exam for a clinic other than the pilot</td><td>Add <code>--clinic=&lt;clinic&gt;</code> to the exam</td><td>Before clinic #2</td></tr>
+<tr><td>One dashboard per clinic</td><td>Dashboard shows the clinic of the person who logs in</td><td>Before clinic #2</td></tr>
+<tr><td>Fixing rejected template wording, changing chatbot / Priya rules</td><td>A small "edit template" page; rule changes stay rare</td><td>Later</td></tr>
+<tr><td>All the steps in this playbook as commands</td><td>An <b>"Add new clinic" page</b> with buttons (form → calendars → WhatsApp → templates → tests → go live)</td><td>Before clinic #3</td></tr>
+<tr><td>Copying 2 IDs and partner access by hand</td><td>Meta Tech Provider + "Connect WhatsApp" button (needs your parent's registered business)</td><td>At about 5 clinics</td></tr>
+</table>
+
+<h2>14. Command card</h2>
+<p class="small">Run in PowerShell inside the project folder, with Docker and n8n running. &lt;clinic&gt; = the clinic's short name.</p>
+<table>
+<tr><th>What</th><th>Command</th></tr>
+<tr><td>All clinics</td><td><span class="cmd">node tools/clinic.mjs list</span></td></tr>
+<tr><td>One clinic's status</td><td><span class="cmd">node tools/clinic.mjs info &lt;clinic&gt;</span></td></tr>
+<tr><td>Add a doctor + calendar</td><td><span class="cmd">node tools/clinic.mjs add-doctor &lt;clinic&gt; &lt;key&gt; "Dr Name" &lt;event_id&gt;</span></td></tr>
+<tr><td>Save a calendar key</td><td><span class="cmd">powershell -File tools\save-calcom-key-from-file.ps1 &lt;clinic&gt;</span></td></tr>
+<tr><td>Register WhatsApp</td><td><span class="cmd">node tools/clinic.mjs register-whatsapp &lt;clinic&gt; &lt;account_id&gt; &lt;phone_number_id&gt; "+91 ..."</span></td></tr>
+<tr><td>WhatsApp steps</td><td><span class="cmd">node tools/whatsapp-setup.mjs &lt;clinic&gt; check|connect|submit_templates|sync_status LIVE</span></td></tr>
+<tr><td>Chatbot on / off</td><td><span class="cmd">node tools/clinic.mjs ai &lt;clinic&gt; on|off</span></td></tr>
+<tr><td>Go live (written OK first)</td><td><span class="cmd">node tools/clinic.mjs go-live &lt;clinic&gt; "Owner Name" --confirm</span></td></tr>
+<tr><td>Stop / restart a clinic</td><td><span class="cmd">node tools/clinic.mjs pause &lt;clinic&gt; "reason"
+node tools/clinic.mjs resume &lt;clinic&gt;</span></td></tr>
+<tr><td>Dashboard logins</td><td><span class="cmd">node dashboard/add-user.mjs &lt;name&gt; owner|reception|viewer</span></td></tr>
+<tr><td>Backup now</td><td><span class="cmd">node C:\Users\you\clinic-backups\tools\nightly-backup.mjs</span></td></tr>
+<tr><td>Priya lock</td><td><span class="cmd">node tools/lock-voice-webhooks.mjs status|prepare|lock|unlock</span></td></tr>
+<tr><td>Exams</td><td><span class="cmd">node tools/receptionist-exam.mjs --whatsapp
+node tools/receptionist-exam.mjs --voice</span></td></tr>
+<tr><td>Health tests (all should PASS)</td><td><span class="cmd">node db/test/run-db-tests.mjs
+node tools/voice-sim.mjs
+node tools/away-filter-check.mjs
+node tools/privacy-cleanup-check.mjs
+node tools/emergency-check.mjs</span></td></tr>
+</table>
+<p class="small">More detail: docs/RUNBOOK.md (start, restore, LIVE switch) · docs/META_SETUP.md (Meta step by step) · docs/MULTI_CLINIC.md (how clinics are kept apart) · PROJECT_STATUS.md (history).</p>
+</body></html>
